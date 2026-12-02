@@ -14,6 +14,7 @@ const ITEMS = [
   { href: "/pitlane/tickets", label: "Tickets" },
   { href: "/pitlane/submissions", label: "Submissions" },
   { href: "/pitlane/media", label: "Media" },
+  { href: "https://careers.theinvtl.com/pitlane/careers", label: "Careers ↗" },
   { href: "/pitlane/merch", label: "Merch" },
   { href: "/pitlane/gallery", label: "Gallery" },
   { href: "/pitlane/links", label: "Footer links" },
@@ -39,10 +40,13 @@ export default function AdminNav() {
       </p>
       {ITEMS.map((item) => {
         const active = pathname === item.href;
+        // Careers runs on careers.theinvtl.com, so it opens in a new tab
+        const external = item.href.startsWith("http");
         return (
           <Link
             key={item.href}
             href={item.href}
+            {...(external ? { target: "_blank", rel: "noreferrer" } : {})}
             className={`font-mono text-xs whitespace-nowrap px-3 py-2 border hairline ${
               active ? "bg-bone text-ink" : "text-dim hover:text-bone"
             }`}
