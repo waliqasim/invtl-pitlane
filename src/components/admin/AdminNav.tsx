@@ -14,7 +14,7 @@ const ITEMS = [
   { href: "/pitlane/tickets", label: "Tickets" },
   { href: "/pitlane/submissions", label: "Submissions" },
   { href: "/pitlane/media", label: "Media" },
-  { href: "https://careers.theinvtl.com/pitlane/careers", label: "Careers ↗" },
+  { href: "/pitlane/careers", label: "Careers" },
   { href: "/pitlane/merch", label: "Merch" },
   { href: "/pitlane/gallery", label: "Gallery" },
   { href: "/pitlane/links", label: "Footer links" },
