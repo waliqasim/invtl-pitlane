@@ -16,7 +16,14 @@ const plexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  icons: { icon: '/icon-192.png', apple: '/icon-192.png' },
+  icons: {
+    // Adaptive INVTL logo: black on light tabs, white on dark tabs. PNG fallback for older browsers.
+    icon: [
+      { url: '/icon.svg', type: 'image/svg+xml' },
+      { url: '/favicon-32.png', type: 'image/png', sizes: '32x32' },
+    ],
+    apple: '/apple-icon.png',
+  },
   title: "Pitlane | INVTL",
   robots: { index: false, follow: false },
 };
