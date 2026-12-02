@@ -15,7 +15,11 @@ type Sub = VehicleSubmission & {
 
 const PASS_API = "/api/car-passes";
 
-type View = "all" | "requested" | "featured";
+type View = "all" | "wantShowcase" | "wantFeatured" | "acceptedShowcase" | "acceptedFeatured";
+
+// Same colors as the passes on tickets.theinvtl.com
+const RED = "#E10600"; // Featured
+const YELLOW = "#FFE500"; // Main showcase
 
 const STATUS_LABEL: Record<string, string> = {
   pending: "Pending",
@@ -107,15 +111,31 @@ export default function SubmissionsManager({
     setSubmissions(submissions.filter((s) => s.id !== id));
   }
 
+  function setShowcase(sub: Sub) {
+    if (!sub.featured) return;
+    return update(sub.id, { featured: false }, "main showcase");
+  }
+
   const wantsFeatured = (s: Sub) => s.requested_tier === "featured";
-  const inView = (s: Sub) =>
-    view === "featured" ? !!s.featured : view === "requested" ? wantsFeatured(s) : true;
+  const isAcceptedShowcase = (s: Sub) => s.status === "accepted" && !s.featured;
+  const isAcceptedFeatured = (s: Sub) => s.status === "accepted" && !!s.featured;
+  const VIEWS: Record<View, (s: Sub) => boolean> = {
+    all: () => true,
+    wantShowcase: (s) => !wantsFeatured(s),
+    wantFeatured: (s) => wantsFeatured(s),
+    acceptedShowcase: isAcceptedShowcase,
+    acceptedFeatured: isAcceptedFeatured,
+  };
+  const inView = (s: Sub) => VIEWS[view](s);
+  // Filter counts follow the event that's open (or every event if none is)
+  const countBase = openEventId ? submissions.filter((s) => s.event_id === openEventId) : submissions;
 
   function renderCar(sub: Sub, showEvent?: string) {
     return (
     <div
       key={sub.id}
-      className={`flex flex-col md:flex-row gap-4 border p-4 ${sub.featured ? "border-bone" : "hairline"}`}
+      className={`flex flex-col md:flex-row gap-4 border p-4 ${sub.featured || isAcceptedShowcase(sub) ? "" : "hairline"}`}
+      style={sub.featured ? { borderColor: RED } : isAcceptedShowcase(sub) ? { borderColor: YELLOW } : undefined}
     >
       {sub.photo_url && (
         <div className="relative w-full md:w-32 h-32 shrink-0 bg-panel">
@@ -136,13 +156,21 @@ export default function SubmissionsManager({
           {sub.vehicle_year} {sub.vehicle_make}{" "}
           {sub.vehicle_model}
           {sub.featured && (
-            <span className="font-mono text-[10px] tracking-wide bg-bone text-ink px-1.5 py-0.5">
+            <span className="font-mono text-[10px] tracking-wide px-1.5 py-0.5 text-white" style={{ background: RED }}>
               ★ FEATURED
             </span>
           )}
-          {wantsFeatured(sub) && !sub.featured && (
-            <span className="font-mono text-[10px] tracking-wide border border-bone text-bone px-1.5 py-0.5">
-              WANTS FEATURED · $25
+          {isAcceptedShowcase(sub) && (
+            <span className="font-mono text-[10px] tracking-wide px-1.5 py-0.5 text-black" style={{ background: YELLOW }}>
+              MAIN SHOWCASE
+            </span>
+          )}
+          {sub.status !== "accepted" && !sub.featured && (
+            <span
+              className="font-mono text-[10px] tracking-wide border px-1.5 py-0.5"
+              style={wantsFeatured(sub) ? { borderColor: RED, color: RED } : { borderColor: YELLOW, color: YELLOW }}
+            >
+              {wantsFeatured(sub) ? "WANTS FEATURED · $25" : "WANTS MAIN SHOWCASE"}
             </span>
           )}
         </p>
@@ -194,17 +222,24 @@ export default function SubmissionsManager({
           Decline
         </button>
         <button
+          onClick={() => setShowcase(sub)}
+          disabled={sub.status === "declined"}
+          aria-pressed={!sub.featured}
+          title={sub.status === "declined" ? "Declined cars can't get a spot" : "Yellow pass. Accept to email it."}
+          className={`font-mono text-xs px-3 py-2 border disabled:opacity-40 ${!sub.featured ? "" : "hairline text-dim hover:text-bone"}`}
+          style={!sub.featured && sub.status !== "declined" ? { background: YELLOW, borderColor: YELLOW, color: "#000" } : undefined}
+        >
+          Main showcase
+        </button>
+        <button
           onClick={() => toggleFeatured(sub)}
           disabled={sub.status === "declined"}
           aria-pressed={!!sub.featured}
-          title={sub.status === "declined" ? "Declined cars can't be featured" : undefined}
-          className={`font-mono text-xs px-3 py-2 border disabled:opacity-40 ${
-            sub.featured
-              ? "bg-bone text-ink border-bone"
-              : "hairline text-dim hover:text-bone"
-          }`}
+          title={sub.status === "declined" ? "Declined cars can't be featured" : "Red pass. Accept to email it."}
+          className={`font-mono text-xs px-3 py-2 border disabled:opacity-40 ${sub.featured ? "" : "hairline text-dim hover:text-bone"}`}
+          style={sub.featured ? { background: RED, borderColor: RED, color: "#fff" } : undefined}
         >
-          {sub.featured ? "★ Featured" : "☆ Feature"}
+          {sub.featured ? "★ Featured" : "☆ Featured"}
         </button>
         <button
           onClick={() => handleDelete(sub.id)}
@@ -257,24 +292,28 @@ export default function SubmissionsManager({
             Vehicle submissions
           </h1>
           <p className="text-dim mt-1 max-w-lg">
-            Submissions are grouped by event. Owners can ask for a featured
-            spot ($25). Accept or decline each car, then use ★ Feature on the
-            ones that qualify.
+            Submissions are grouped by event. Pick Main showcase (yellow pass) or
+            Featured (red pass, $25), then hit Accept to email the owner their pass.
           </p>
         </div>
         <div className="flex border hairline flex-wrap">
           {([
-            ["all", "All cars"],
-            ["requested", "Want featured"],
-            ["featured", "★ Featured"],
-          ] as [View, string][]).map(([v, text]) => (
+            ["all", "All cars", null],
+            ["wantShowcase", "Wants main showcase", YELLOW],
+            ["wantFeatured", "Wants featured", RED],
+            ["acceptedShowcase", "Accepted main showcase", YELLOW],
+            ["acceptedFeatured", "Accepted featured", RED],
+          ] as [View, string, string | null][]).map(([v, text, color]) => (
             <button
               key={v}
-              onClick={() => setView(v)}
+              onClick={() => setView(view === v ? "all" : v)}
               aria-pressed={view === v}
-              className={`font-mono text-xs px-3 py-2 ${view === v ? "bg-bone text-ink" : "text-dim hover:text-bone"}`}
+              className={`flex items-center gap-2 font-mono text-xs px-3 py-2 ${view === v ? (color ? "" : "bg-bone text-ink") : "text-dim hover:text-bone"}`}
+              style={view === v && color ? { background: color, color: color === YELLOW ? "#000" : "#fff" } : undefined}
             >
+              {color && view !== v && <span aria-hidden className="inline-block h-2 w-2" style={{ background: color }} />}
               {text}
+              <span className="opacity-70">{countBase.filter(VIEWS[v]).length}</span>
             </button>
           ))}
         </div>
@@ -313,8 +352,9 @@ export default function SubmissionsManager({
           {eventsWithCounts.map(({ event, all, shown }) => {
             const isOpen = openEventId === event.id;
             const pendingCount = all.filter((s) => s.status === "pending").length;
-            const featuredCount = all.filter((s) => s.featured).length;
-            const requestCount = all.filter((s) => wantsFeatured(s) && !s.featured).length;
+            const featuredCount = all.filter(isAcceptedFeatured).length;
+            const showcaseCount = all.filter(isAcceptedShowcase).length;
+            const requestCount = all.filter((s) => wantsFeatured(s) && s.status === "pending").length;
             return (
               <div key={event.id} className="border hairline">
                 <button
@@ -327,8 +367,9 @@ export default function SubmissionsManager({
                       {event.event_date} · {all.length} submission
                       {all.length !== 1 ? "s" : ""}
                       {pendingCount > 0 ? ` · ${pendingCount} pending` : ""}
+                      {showcaseCount > 0 ? ` · ${showcaseCount} main showcase` : ""}
                       {featuredCount > 0 ? ` · ${featuredCount} featured` : ""}
-                      {requestCount > 0 ? ` · ${requestCount} want featured` : ""}
+                      {requestCount > 0 ? ` · ${requestCount} pending want featured` : ""}
                     </p>
                   </div>
                   <span className="font-mono text-xs text-dim">
@@ -340,11 +381,7 @@ export default function SubmissionsManager({
                   <div className="border-t hairline p-4 flex flex-col gap-3">
                     {shown.length === 0 ? (
                       <p className="font-mono text-xs text-dim">
-                        {view === "featured"
-                          ? "No featured cars for this event yet."
-                          : view === "requested"
-                          ? "No featured requests waiting for this event."
-                          : "No submissions for this event yet."}
+                        {view === "all" ? "No submissions for this event yet." : "No cars match this filter for this event."}
                       </p>
                     ) : (
                       shown.map((sub) => renderCar(sub))
