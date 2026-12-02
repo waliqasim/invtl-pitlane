@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import { createClient } from "@/lib/supabase/client";
 import type { VehicleSubmission, EventRow } from "@/lib/types";
@@ -43,6 +43,39 @@ export default function SubmissionsManager({
   const [passNote, setPassNote] = useState<Record<string, string>>({});
 
   const supabase = createClient();
+
+  // Shows that stopped taking cars (tickets.theinvtl.com/showcase hides them). Stored in site_settings.
+  const CLOSED_KEY = "cars_closed_events";
+  const [closed, setClosed] = useState<Set<string>>(new Set());
+  const [closing, setClosing] = useState<string | null>(null);
+  useEffect(() => {
+    supabase
+      .from("site_settings")
+      .select("value")
+      .eq("key", CLOSED_KEY)
+      .maybeSingle()
+      .then(({ data }) => setClosed(new Set(String(data?.value ?? "").split(",").filter(Boolean))));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function toggleClosed(eventId: string, title: string) {
+    const isClosed = closed.has(eventId);
+    const msg = isClosed
+      ? `Open car submissions again for ${title}?`
+      : `Close car submissions for ${title}? The car form will say spots are full and won't take new cars. Cars already submitted stay here.`;
+    if (!confirm(msg)) return;
+    const next = new Set(closed);
+    if (isClosed) next.delete(eventId);
+    else next.add(eventId);
+    setClosing(eventId);
+    const { error } = await supabase.from("site_settings").upsert({ key: CLOSED_KEY, value: [...next].join(",") });
+    setClosing(null);
+    if (error) {
+      alert(`Couldn't save: ${error.message}`);
+      return;
+    }
+    setClosed(next);
+  }
 
   async function update(id: string, changes: Record<string, unknown>, what: string) {
     const { data, error } = await supabase
@@ -371,6 +404,7 @@ export default function SubmissionsManager({
                       {showcaseCount > 0 ? ` · ${showcaseCount} main showcase` : ""}
                       {featuredCount > 0 ? ` · ${featuredCount} featured` : ""}
                       {requestCount > 0 ? ` · ${requestCount} pending want featured` : ""}
+                      {closed.has(event.id) ? " · CLOSED" : ""}
                     </p>
                   </div>
                   <span className="font-mono text-xs text-dim">
@@ -380,6 +414,20 @@ export default function SubmissionsManager({
 
                 {isOpen && (
                   <div className="border-t hairline p-4 flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border hairline px-4 py-3">
+                      <p className="font-mono text-xs text-dim">
+                        Car submissions:{" "}
+                        <span className="text-bone">{closed.has(event.id) ? "CLOSED (full)" : "OPEN"}</span>
+                        {closed.has(event.id) ? " · the car form says spots are full" : " · people can submit cars"}
+                      </p>
+                      <button
+                        onClick={() => toggleClosed(event.id, event.title)}
+                        disabled={closing === event.id}
+                        className={`font-mono text-xs px-3 py-2 border disabled:opacity-50 ${closed.has(event.id) ? "bg-bone text-ink border-bone" : "hairline text-dim hover:text-bone"}`}
+                      >
+                        {closing === event.id ? "Saving…" : closed.has(event.id) ? "Reopen submissions" : "Close submissions"}
+                      </button>
+                    </div>
                     {shown.length === 0 ? (
                       <p className="font-mono text-xs text-dim">
                         {view === "all" ? "No submissions for this event yet." : "No cars match this filter for this event."}
