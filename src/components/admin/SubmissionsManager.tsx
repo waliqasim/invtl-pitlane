@@ -13,13 +13,15 @@ type Sub = VehicleSubmission & {
   pass_registration_id?: string | null;
 };
 
-const PASS_API = "/api/car-passes";
+// Passes live on the tickets site, which also holds the VIP pass emails
+const PASS_API = "https://tickets.theinvtl.com/api/car-passes";
 
-type View = "all" | "wantShowcase" | "wantFeatured" | "acceptedShowcase" | "acceptedFeatured";
+type View = "all" | "wantShowcase" | "wantFeatured" | "acceptedShowcase" | "acceptedFeatured" | "vip";
 
 // Same colors as the passes on tickets.theinvtl.com
 const RED = "#E10600"; // Featured
 const YELLOW = "#FFE500"; // Main showcase
+const BLUE = "#007AFF"; // VIP (free hoodie, best parking)
 
 const STATUS_LABEL: Record<string, string> = {
   pending: "Pending",
@@ -43,6 +45,27 @@ export default function SubmissionsManager({
   const [passNote, setPassNote] = useState<Record<string, string>>({});
 
   const supabase = createClient();
+
+  // Cars whose pass is VIP (blue). VIP lives on the pass, so ask the tickets site which ones.
+  const [vip, setVip] = useState<Set<string>>(new Set());
+  const [vipBusy, setVipBusy] = useState<string | null>(null);
+  async function passApi(body: object) {
+    const token = (await supabase.auth.getSession()).data.session?.access_token;
+    const res = await fetch(PASS_API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token ?? ""}` },
+      body: JSON.stringify(body),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json.error || `Pass error (${res.status})`);
+    return json;
+  }
+  useEffect(() => {
+    passApi({ listVip: true })
+      .then((j) => setVip(new Set<string>(j.vip ?? [])))
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Shows that stopped taking cars (tickets.theinvtl.com/showcase hides them). Stored in site_settings.
   const CLOSED_KEY = "cars_closed_events";
@@ -93,20 +116,19 @@ export default function SubmissionsManager({
   }
 
   // Makes, recolors or cancels the owner's gate pass (shown on tickets.theinvtl.com)
-  async function syncPass(id: string) {
+  async function syncPass(id: string, makeVip?: boolean) {
     setPassNote((n) => ({ ...n, [id]: "Updating pass…" }));
     try {
-      const token = (await supabase.auth.getSession()).data.session?.access_token;
-      const res = await fetch(PASS_API, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token ?? ""}` },
-        body: JSON.stringify({ submissionId: id }),
+      const json = await passApi(typeof makeVip === "boolean" ? { submissionId: id, vip: makeVip } : { submissionId: id });
+      setVip((v) => {
+        const next = new Set(v);
+        if (json.pass?.type === "vip") next.add(id);
+        else next.delete(id);
+        return next;
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || `Pass error (${res.status})`);
       let note = "No pass";
       if (json.pass) {
-        const color = json.pass.type === "featured" ? "Red" : "Yellow";
+        const color = json.pass.type === "vip" ? "Blue VIP" : json.pass.type === "featured" ? "Red" : "Yellow";
         note = `${color} pass Nº ${String(json.pass.number).padStart(3, "0")}${json.emailed ? " · emailed" : ""}`;
       } else if (json.cancelled) {
         note = "Pass cancelled";
@@ -144,6 +166,17 @@ export default function SubmissionsManager({
     setSubmissions(submissions.filter((s) => s.id !== id));
   }
 
+  async function toggleVip(sub: Sub) {
+    const on = !vip.has(sub.id);
+    const msg = on
+      ? `Make ${sub.owner_name || "this car"} VIP? Their pass turns blue (free hoodie, best parking) and they get emailed the VIP pass.`
+      : `Remove VIP from ${sub.owner_name || "this car"}? Their pass goes back to ${sub.featured ? "red Featured" : "yellow Main showcase"} and they get emailed the new pass.`;
+    if (!confirm(msg)) return;
+    setVipBusy(sub.id);
+    await syncPass(sub.id, on);
+    setVipBusy(null);
+  }
+
   function setShowcase(sub: Sub) {
     if (!sub.featured) return;
     return update(sub.id, { featured: false }, "main showcase");
@@ -159,6 +192,7 @@ export default function SubmissionsManager({
     wantFeatured: (s) => s.status === "pending" && wantsFeatured(s),
     acceptedShowcase: isAcceptedShowcase,
     acceptedFeatured: isAcceptedFeatured,
+    vip: (s) => s.status === "accepted" && vip.has(s.id),
   };
   const inView = (s: Sub) => VIEWS[view](s);
   // Filter counts follow the event that's open (or every event if none is)
@@ -168,8 +202,8 @@ export default function SubmissionsManager({
     return (
     <div
       key={sub.id}
-      className={`flex flex-col md:flex-row gap-4 border p-4 ${sub.featured || isAcceptedShowcase(sub) ? "" : "hairline"}`}
-      style={sub.featured ? { borderColor: RED } : isAcceptedShowcase(sub) ? { borderColor: YELLOW } : undefined}
+      className={`flex flex-col md:flex-row gap-4 border p-4 ${sub.featured || isAcceptedShowcase(sub) || vip.has(sub.id) ? "" : "hairline"}`}
+      style={vip.has(sub.id) ? { borderColor: BLUE } : sub.featured ? { borderColor: RED } : isAcceptedShowcase(sub) ? { borderColor: YELLOW } : undefined}
     >
       {sub.photo_url && (
         <div className="relative w-full md:w-32 h-32 shrink-0 bg-panel">
@@ -192,6 +226,11 @@ export default function SubmissionsManager({
           {sub.featured && (
             <span className="font-mono text-[10px] tracking-wide px-1.5 py-0.5 text-white" style={{ background: RED }}>
               ★ FEATURED
+            </span>
+          )}
+          {vip.has(sub.id) && (
+            <span className="font-mono text-[10px] tracking-wide px-1.5 py-0.5 text-white" style={{ background: BLUE }}>
+              VIP
             </span>
           )}
           {isAcceptedShowcase(sub) && (
@@ -229,7 +268,7 @@ export default function SubmissionsManager({
             <>
               {" · "}Pass:{" "}
               <span className="text-bone">
-                {passNote[sub.id] ?? (sub.pass_registration_id ? (sub.featured ? "Red pass sent" : "Yellow pass sent") : "Not sent")}
+                {passNote[sub.id] ?? (sub.pass_registration_id ? (vip.has(sub.id) ? "Blue VIP pass sent" : sub.featured ? "Red pass sent" : "Yellow pass sent") : "Not sent")}
               </span>
               {!passNote[sub.id] && !sub.pass_registration_id && (
                 <button onClick={() => syncPass(sub.id)} className="ml-2 underline hover:text-bone">
@@ -274,6 +313,16 @@ export default function SubmissionsManager({
           style={sub.featured ? { background: RED, borderColor: RED, color: "#fff" } : undefined}
         >
           {sub.featured ? "★ Featured" : "☆ Featured"}
+        </button>
+        <button
+          onClick={() => toggleVip(sub)}
+          disabled={sub.status !== "accepted" || vipBusy === sub.id}
+          aria-pressed={vip.has(sub.id)}
+          title={sub.status !== "accepted" ? "Accept the car first, then make it VIP" : "Blue VIP pass: free hoodie and best parking. Emails the owner."}
+          className={`font-mono text-xs px-3 py-2 border disabled:opacity-40 ${vip.has(sub.id) ? "" : "hairline text-dim hover:text-bone"}`}
+          style={vip.has(sub.id) ? { background: BLUE, borderColor: BLUE, color: "#fff" } : undefined}
+        >
+          {vipBusy === sub.id ? "Saving…" : vip.has(sub.id) ? "◆ VIP" : "◇ VIP"}
         </button>
         <button
           onClick={() => handleDelete(sub.id)}
@@ -327,7 +376,8 @@ export default function SubmissionsManager({
           </h1>
           <p className="text-dim mt-1 max-w-lg">
             Submissions are grouped by event. Pick Main showcase (yellow pass) or
-            Featured (red pass, $25), then hit Accept to email the owner their pass.
+            Featured (red pass, $25), then hit Accept to email the owner their pass. After accepting, VIP
+            turns the pass blue (free hoodie, best parking).
           </p>
         </div>
         <div className="flex border hairline flex-wrap">
@@ -337,6 +387,7 @@ export default function SubmissionsManager({
             ["wantFeatured", "Pending featured", RED],
             ["acceptedShowcase", "Accepted main showcase", YELLOW],
             ["acceptedFeatured", "Accepted featured", RED],
+            ["vip", "VIP", BLUE],
           ] as [View, string, string | null][]).map(([v, text, color]) => (
             <button
               key={v}
