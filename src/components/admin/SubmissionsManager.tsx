@@ -121,8 +121,9 @@ export default function SubmissionsManager({
   const isAcceptedFeatured = (s: Sub) => s.status === "accepted" && !!s.featured;
   const VIEWS: Record<View, (s: Sub) => boolean> = {
     all: () => true,
-    wantShowcase: (s) => !wantsFeatured(s),
-    wantFeatured: (s) => wantsFeatured(s),
+    // Pending = not reviewed yet, split by what the owner asked for. Once accepted they move to the Accepted filters.
+    wantShowcase: (s) => s.status === "pending" && !wantsFeatured(s),
+    wantFeatured: (s) => s.status === "pending" && wantsFeatured(s),
     acceptedShowcase: isAcceptedShowcase,
     acceptedFeatured: isAcceptedFeatured,
   };
@@ -165,12 +166,12 @@ export default function SubmissionsManager({
               MAIN SHOWCASE
             </span>
           )}
-          {sub.status !== "accepted" && !sub.featured && (
+          {sub.status === "pending" && !sub.featured && (
             <span
               className="font-mono text-[10px] tracking-wide border px-1.5 py-0.5"
               style={wantsFeatured(sub) ? { borderColor: RED, color: RED } : { borderColor: YELLOW, color: YELLOW }}
             >
-              {wantsFeatured(sub) ? "WANTS FEATURED · $25" : "WANTS MAIN SHOWCASE"}
+              {wantsFeatured(sub) ? "PENDING FEATURED · $25" : "PENDING MAIN SHOWCASE"}
             </span>
           )}
         </p>
@@ -299,8 +300,8 @@ export default function SubmissionsManager({
         <div className="flex border hairline flex-wrap">
           {([
             ["all", "All cars", null],
-            ["wantShowcase", "Wants main showcase", YELLOW],
-            ["wantFeatured", "Wants featured", RED],
+            ["wantShowcase", "Pending main showcase", YELLOW],
+            ["wantFeatured", "Pending featured", RED],
             ["acceptedShowcase", "Accepted main showcase", YELLOW],
             ["acceptedFeatured", "Accepted featured", RED],
           ] as [View, string, string | null][]).map(([v, text, color]) => (
