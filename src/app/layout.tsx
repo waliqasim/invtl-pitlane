@@ -32,6 +32,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <div className="flex gap-4 font-mono text-xs text-dim">
               <a href="https://theinvtl.com" target="_blank" rel="noreferrer" className="hover:text-bone">Site ↗</a>
               <a href="https://tickets.theinvtl.com" target="_blank" rel="noreferrer" className="hover:text-bone">Tickets ↗</a>
+              <a href="https://careers.theinvtl.com/pitlane/careers" target="_blank" rel="noreferrer" className="hover:text-bone">Careers ↗</a>
             </div>
           </div>
         </header>
