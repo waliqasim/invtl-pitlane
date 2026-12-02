@@ -16,6 +16,7 @@ const plexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
+  icons: { icon: '/icon-192.png', apple: '/icon-192.png' },
   title: "Pitlane | INVTL",
   robots: { index: false, follow: false },
 };
