@@ -1,0 +1,260 @@
+"use client";
+
+// Pitlane → Media. Review photographer/videographer applications, approve or decline,
+// and copy a ready-to-send approval email. Every action shows a visible result.
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+type Status = "pending" | "approved" | "declined";
+type App = {
+  id: string;
+  event_id: string;
+  role: "photographer" | "videographer" | "both";
+  full_name: string;
+  email: string;
+  phone: string | null;
+  instagram: string;
+  portfolio_url: string | null;
+  outlet: string | null;
+  team_size: number;
+  license_plate: string | null;
+  equipment: string | null;
+  notes: string | null;
+  status: Status;
+  created_at: string;
+};
+type Ev = { id: string; title: string; event_date: string };
+
+const ROLE_LABEL = { photographer: "PHOTO", videographer: "VIDEO", both: "PHOTO + VIDEO" };
+
+function longDate(iso?: string) {
+  if (!iso) return "[date]";
+  return new Date(iso + "T00:00:00").toLocaleDateString("en-US", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function approvalEmail(a: App, ev?: Ev) {
+  const subject = "You're In! INVTL Media Pass Approved";
+  const body = `Hello,
+
+Thank you for applying for a media pass for ${ev?.title ?? "our upcoming INVTL show"}. We're excited to let you know that ${a.team_size > 1 ? "your team has" : "you have"} been accepted!
+
+We'd love to have you with us on ${longDate(ev?.event_date)}. Please arrive at the location at exactly [time] so we can get you checked in, go over media guidelines, and get you set up before things get busy.
+
+Location: [Venue Name & Address]
+Check-in: [where to check in]
+Point of contact on-site: [Name & Phone Number]
+
+Please bring your camera gear and be ready to capture the cars, the crowd, and the energy. Tag @theinvtl when you post.
+
+If anything changes or you have questions, just reply to this email. We're looking forward to seeing your work and having you as part of the day.
+
+Best regards,
+Wali Qasim
+INVTL
+theinvtl.com`;
+  return { subject, body };
+}
+
+export default function MediaApplicationsManager() {
+  const [apps, setApps] = useState<App[]>([]);
+  const [events, setEvents] = useState<Ev[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
+  const [eventFilter, setEventFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | Status>("pending");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [emailFor, setEmailFor] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/media-applications", { cache: "no-store" });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? `Load failed (${res.status})`);
+      setApps(json.applications);
+      setEvents(json.events);
+    } catch (e) {
+      setToast({ ok: false, text: (e as Error).message });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function setStatus(a: App, status: Status) {
+    try {
+      const res = await fetch("/api/media-applications", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: a.id, status }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? `Save failed (${res.status})`);
+      setApps((list) => list.map((x) => (x.id === a.id ? json.application : x)));
+      setToast({ ok: true, text: `${a.full_name} marked ${status}.` });
+      if (status === "approved") setEmailFor(a.id);
+    } catch (e) {
+      setToast({ ok: false, text: (e as Error).message });
+    }
+  }
+
+  async function copy(text: string, what: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setToast({ ok: true, text: `${what} copied.` });
+    } catch {
+      setToast({ ok: false, text: "Couldn't copy automatically. Select the text and copy it." });
+    }
+  }
+
+  const evById = useMemo(() => new Map(events.map((e) => [e.id, e])), [events]);
+  const counts = useMemo(() => {
+    const inEvent = apps.filter((a) => eventFilter === "all" || a.event_id === eventFilter);
+    return {
+      all: inEvent.length,
+      pending: inEvent.filter((a) => a.status === "pending").length,
+      approved: inEvent.filter((a) => a.status === "approved").length,
+      declined: inEvent.filter((a) => a.status === "declined").length,
+    };
+  }, [apps, eventFilter]);
+  const shown = apps.filter(
+    (a) => (eventFilter === "all" || a.event_id === eventFilter) && (statusFilter === "all" || a.status === statusFilter)
+  );
+  const eventsWithApps = events.filter((e) => apps.some((a) => a.event_id === e.id));
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div>
+        <p className="font-mono text-xs text-dim">MEDIA</p>
+        <h2 className="font-display text-2xl">Photographer &amp; videographer applications</h2>
+        <p className="mt-1 text-dim text-sm">Public form: theinvtl.com/media</p>
+      </div>
+
+      {toast && (
+        <div role="status" className={`flex justify-between gap-3 border px-4 py-3 font-mono text-xs ${toast.ok ? "hairline" : "border-bone bg-bone text-ink"}`}>
+          <span>{toast.ok ? "DONE — " : "ERROR — "}{toast.text}</span>
+          <button onClick={() => setToast(null)} aria-label="Dismiss">×</button>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-end gap-4">
+        <label className="flex flex-col gap-2">
+          <span className="font-mono text-xs text-dim">Show</span>
+          <select value={eventFilter} onChange={(e) => setEventFilter(e.target.value)} className="bg-ink border hairline px-3 py-2 font-mono text-xs text-bone">
+            <option value="all">All shows</option>
+            {eventsWithApps.map((e) => (
+              <option key={e.id} value={e.id}>{e.title}</option>
+            ))}
+          </select>
+        </label>
+        <div className="flex border hairline">
+          {(["pending", "approved", "declined", "all"] as const).map((s) => (
+            <button
+              key={s}
+              onClick={() => setStatusFilter(s)}
+              aria-pressed={statusFilter === s}
+              className={`px-3 py-2 font-mono text-xs tracking-wide ${statusFilter === s ? "bg-bone text-ink" : "text-dim hover:text-bone"}`}
+            >
+              {s.toUpperCase()} {counts[s]}
+            </button>
+          ))}
+        </div>
+        <button onClick={load} className="border hairline px-3 py-2 font-mono text-xs text-dim hover:text-bone">REFRESH</button>
+      </div>
+
+      {loading && <p className="font-mono text-xs text-dim">Loading…</p>}
+      {!loading && shown.length === 0 && (
+        <div className="border hairline p-8 text-dim">
+          {apps.length === 0 ? "No media applications yet. Share theinvtl.com/media to start getting them." : "No applications match these filters."}
+        </div>
+      )}
+
+      <ul className="flex flex-col gap-3">
+        {shown.map((a) => {
+          const ev = evById.get(a.event_id);
+          const open = openId === a.id;
+          const mail = approvalEmail(a, ev);
+          return (
+            <li key={a.id} className="border hairline bg-panel">
+              <button onClick={() => setOpenId(open ? null : a.id)} className="w-full text-left p-5 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-display text-lg text-bone">
+                    {a.full_name}
+                    {a.outlet && <span className="text-dim"> · {a.outlet}</span>}
+                  </p>
+                  <p className="font-mono text-xs text-dim mt-1">
+                    {ROLE_LABEL[a.role]} · @{a.instagram} · TEAM OF {a.team_size} · {ev?.title ?? "Deleted event"}
+                  </p>
+                </div>
+                <span className={`font-mono text-[11px] tracking-wide px-2 py-1 border ${a.status === "approved" ? "bg-bone text-ink border-bone" : a.status === "declined" ? "hairline text-dim line-through" : "hairline text-bone"}`}>
+                  {a.status.toUpperCase()}
+                </span>
+              </button>
+
+              {open && (
+                <div className="border-t hairline p-5 flex flex-col gap-5">
+                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 font-mono text-xs">
+                    <Info k="Email" v={a.email} />
+                    <Info k="Phone" v={a.phone} />
+                    <Info k="Instagram" v={<a className="underline" href={`https://instagram.com/${a.instagram}`} target="_blank" rel="noreferrer">@{a.instagram}</a>} />
+                    <Info k="Portfolio" v={a.portfolio_url ? <a className="underline break-all" href={a.portfolio_url} target="_blank" rel="noreferrer">{a.portfolio_url}</a> : null} />
+                    <Info k="License plate" v={a.license_plate} />
+                    <Info k="Applied" v={new Date(a.created_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} />
+                    <Info k="Gear" v={a.equipment} />
+                    <Info k="Notes" v={a.notes} />
+                  </dl>
+
+                  <div className="flex flex-wrap gap-2">
+                    {a.status !== "approved" && (
+                      <button onClick={() => setStatus(a, "approved")} className="bg-bone text-ink px-4 py-2 font-mono text-xs tracking-wide">APPROVE</button>
+                    )}
+                    {a.status !== "declined" && (
+                      <button onClick={() => setStatus(a, "declined")} className="border hairline px-4 py-2 font-mono text-xs tracking-wide text-dim hover:text-bone">DECLINE</button>
+                    )}
+                    {a.status !== "pending" && (
+                      <button onClick={() => setStatus(a, "pending")} className="border hairline px-4 py-2 font-mono text-xs tracking-wide text-dim hover:text-bone">MOVE TO PENDING</button>
+                    )}
+                    {a.status === "approved" && (
+                      <button onClick={() => setEmailFor(emailFor === a.id ? null : a.id)} className="border hairline px-4 py-2 font-mono text-xs tracking-wide text-bone">
+                        {emailFor === a.id ? "HIDE APPROVAL EMAIL" : "APPROVAL EMAIL"}
+                      </button>
+                    )}
+                  </div>
+
+                  {emailFor === a.id && a.status === "approved" && (
+                    <div className="border hairline p-4 flex flex-col gap-3">
+                      <p className="font-mono text-xs text-dim">Fill in the [brackets], then send from your email to {a.email}.</p>
+                      <div className="flex flex-wrap gap-2">
+                        <button onClick={() => copy(a.email, "Email address")} className="border hairline px-3 py-1.5 font-mono text-[11px] text-bone">COPY ADDRESS</button>
+                        <button onClick={() => copy(mail.subject, "Subject")} className="border hairline px-3 py-1.5 font-mono text-[11px] text-bone">COPY SUBJECT</button>
+                        <button onClick={() => copy(mail.body, "Email body")} className="border hairline px-3 py-1.5 font-mono text-[11px] text-bone">COPY BODY</button>
+                      </div>
+                      <p className="font-mono text-xs text-bone">{mail.subject}</p>
+                      <pre className="whitespace-pre-wrap text-sm text-dim font-sans">{mail.body}</pre>
+                    </div>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function Info({ k, v }: { k: string; v: React.ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-dim">{k.toUpperCase()}</dt>
+      <dd className="text-bone mt-0.5 break-words">{v || "—"}</dd>
+    </div>
+  );
+}

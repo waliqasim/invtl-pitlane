@@ -1,0 +1,138 @@
+"use client";
+
+import { useState } from "react";
+import Image from "next/image";
+import { createClient } from "@/lib/supabase/client";
+import { DragList } from "@/components/admin/DragList";
+import ImageUpload from "@/components/admin/ImageUpload";
+import type { GalleryItem } from "@/lib/types";
+
+export default function GalleryManager({
+  initialItems,
+}: {
+  initialItems: GalleryItem[];
+}) {
+  const [items, setItems] = useState<GalleryItem[]>(
+    [...initialItems].sort((a, b) => a.sort_order - b.sort_order)
+  );
+  const [pendingUrl, setPendingUrl] = useState<string | null>(null);
+  const [caption, setCaption] = useState("");
+  const [sourceUrl, setSourceUrl] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const supabase = createClient();
+
+  async function handleAdd() {
+    if (!pendingUrl) return;
+    setAdding(true);
+    setError(null);
+    const { data, error: saveError } = await supabase
+      .from("gallery_items")
+      .insert({
+        image_url: pendingUrl,
+        caption: caption || null,
+        source_url: sourceUrl || null,
+        sort_order: items.length,
+      })
+      .select()
+      .single();
+    setAdding(false);
+    if (saveError || !data) {
+      setError(saveError?.message || "Save failed. Please try again.");
+      return;
+    }
+    setItems([...items, data as GalleryItem]);
+    setPendingUrl(null);
+    setCaption("");
+    setSourceUrl("");
+  }
+
+  async function handleDelete(id: string) {
+    if (!confirm("Remove this image?")) return;
+    const { error: deleteError } = await supabase
+      .from("gallery_items")
+      .delete()
+      .eq("id", id);
+    if (deleteError) {
+      alert(`Couldn't remove this image: ${deleteError.message}`);
+      return;
+    }
+    setItems(items.filter((i) => i.id !== id));
+  }
+
+  async function handleReorder(newOrder: GalleryItem[]) {
+    setItems(newOrder);
+    const results = await Promise.all(
+      newOrder.map((item, index) =>
+        supabase.from("gallery_items").update({ sort_order: index }).eq("id", item.id)
+      )
+    );
+    const failed = results.find((r) => r.error);
+    if (failed?.error) {
+      alert(`Reorder didn't fully save: ${failed.error.message}`);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      <h1 className="font-display text-3xl tracking-tightest">Gallery</h1>
+
+      <div className="border hairline p-6 flex flex-col gap-4">
+        <p className="font-mono text-xs text-dim">Add image</p>
+        <ImageUpload folder="gallery" currentUrl={pendingUrl} onUploaded={setPendingUrl} />
+        <input
+          placeholder="Caption (optional)"
+          value={caption}
+          onChange={(e) => setCaption(e.target.value)}
+          className="bg-transparent border-b hairline py-2 focus:outline-none focus:border-bone"
+        />
+        <input
+          placeholder="Instagram / source link (optional)"
+          value={sourceUrl}
+          onChange={(e) => setSourceUrl(e.target.value)}
+          className="bg-transparent border-b hairline py-2 focus:outline-none focus:border-bone"
+        />
+        <button
+          onClick={handleAdd}
+          disabled={!pendingUrl || adding}
+          className="self-start border hairline px-6 py-3 font-mono text-xs hover:bg-bone hover:text-ink transition-colors disabled:opacity-50"
+        >
+          {adding ? "Adding..." : "Add to gallery"}
+        </button>
+        {error && <p className="text-sm text-bone">{error}</p>}
+      </div>
+
+      <p className="font-mono text-xs text-dim">Drag to reorder.</p>
+
+      <DragList
+        items={items}
+        onReorder={handleReorder}
+        renderItem={(item, handle) => (
+          <div className="flex items-center gap-4 border hairline p-4">
+            <button
+              {...handle.attributes}
+              {...handle.listeners}
+              className="font-mono text-dim cursor-grab active:cursor-grabbing shrink-0"
+              aria-label="Drag to reorder"
+            >
+              ⠿
+            </button>
+            <div className="relative w-16 h-16 shrink-0 bg-panel">
+              <Image src={item.image_url} alt="" fill className="object-cover" unoptimized />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="truncate">{item.caption || "Untitled"}</p>
+            </div>
+            <button
+              onClick={() => handleDelete(item.id)}
+              className="font-mono text-xs text-dim hover:text-bone px-3 py-2 border hairline"
+            >
+              Delete
+            </button>
+          </div>
+        )}
+      />
+    </div>
+  );
+}

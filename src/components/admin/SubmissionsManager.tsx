@@ -1,0 +1,361 @@
+"use client";
+
+import { useState } from "react";
+import Image from "next/image";
+import { createClient } from "@/lib/supabase/client";
+import type { VehicleSubmission, EventRow } from "@/lib/types";
+
+// Extra columns added after the original build
+type Sub = VehicleSubmission & {
+  featured?: boolean | null;
+  license_plate?: string | null;
+  requested_tier?: string | null;
+  pass_registration_id?: string | null;
+};
+
+const PASS_API = "/api/car-passes";
+
+type View = "all" | "requested" | "featured";
+
+const STATUS_LABEL: Record<string, string> = {
+  pending: "Pending",
+  accepted: "Accepted",
+  declined: "Declined",
+};
+
+export default function SubmissionsManager({
+  initialSubmissions,
+  events,
+}: {
+  initialSubmissions: VehicleSubmission[];
+  events: EventRow[];
+}) {
+  const [submissions, setSubmissions] = useState<Sub[]>(initialSubmissions as Sub[]);
+  const [openEventId, setOpenEventId] = useState<string | null>(
+    events[0]?.id ?? null
+  );
+  const [view, setView] = useState<View>("all");
+  const [query, setQuery] = useState("");
+  const [passNote, setPassNote] = useState<Record<string, string>>({});
+
+  const supabase = createClient();
+
+  async function update(id: string, changes: Record<string, unknown>, what: string) {
+    const { data, error } = await supabase
+      .from("vehicle_submissions")
+      .update(changes)
+      .eq("id", id)
+      .select()
+      .single();
+    if (error || !data) {
+      alert(`Couldn't update ${what}: ${error?.message || "please try again."}`);
+      return;
+    }
+    setSubmissions((list) => list.map((s) => (s.id === id ? (data as Sub) : s)));
+    syncPass(id);
+  }
+
+  // Makes, recolors or cancels the owner's gate pass (shown on tickets.theinvtl.com)
+  async function syncPass(id: string) {
+    setPassNote((n) => ({ ...n, [id]: "Updating pass…" }));
+    try {
+      const token = (await supabase.auth.getSession()).data.session?.access_token;
+      const res = await fetch(PASS_API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token ?? ""}` },
+        body: JSON.stringify({ submissionId: id }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || `Pass error (${res.status})`);
+      let note = "No pass";
+      if (json.pass) {
+        const color = json.pass.type === "featured" ? "Red" : "Yellow";
+        note = `${color} pass Nº ${String(json.pass.number).padStart(3, "0")}${json.emailed ? " · emailed" : ""}`;
+      } else if (json.cancelled) {
+        note = "Pass cancelled";
+      }
+      setPassNote((n) => ({ ...n, [id]: note }));
+      setSubmissions((list) =>
+        list.map((s) => (s.id === id ? { ...s, pass_registration_id: json.pass ? json.pass.id : null } : s))
+      );
+    } catch (e) {
+      setPassNote((n) => ({ ...n, [id]: `Pass not sent: ${(e as Error).message}` }));
+    }
+  }
+
+  function updateStatus(id: string, status: string) {
+    // A declined car can't stay featured
+    const changes: Record<string, unknown> = { status };
+    if (status === "declined") changes.featured = false;
+    return update(id, changes, "status");
+  }
+
+  function toggleFeatured(sub: Sub) {
+    return update(sub.id, { featured: !sub.featured }, "featured");
+  }
+
+  async function handleDelete(id: string) {
+    if (!confirm("Delete this submission?")) return;
+    const { error } = await supabase
+      .from("vehicle_submissions")
+      .delete()
+      .eq("id", id);
+    if (error) {
+      alert(`Couldn't delete: ${error.message}`);
+      return;
+    }
+    setSubmissions(submissions.filter((s) => s.id !== id));
+  }
+
+  const wantsFeatured = (s: Sub) => s.requested_tier === "featured";
+  const inView = (s: Sub) =>
+    view === "featured" ? !!s.featured : view === "requested" ? wantsFeatured(s) : true;
+
+  function renderCar(sub: Sub, showEvent?: string) {
+    return (
+    <div
+      key={sub.id}
+      className={`flex flex-col md:flex-row gap-4 border p-4 ${sub.featured ? "border-bone" : "hairline"}`}
+    >
+      {sub.photo_url && (
+        <div className="relative w-full md:w-32 h-32 shrink-0 bg-panel">
+          <Image
+            src={sub.photo_url}
+            alt=""
+            fill
+            className="object-cover"
+            unoptimized
+          />
+        </div>
+      )}
+      <div className="flex-1 min-w-0">
+        {showEvent && (
+          <p className="font-mono text-[11px] text-dim mb-1">{showEvent.toUpperCase()}</p>
+        )}
+        <p className="flex flex-wrap items-center gap-2">
+          {sub.vehicle_year} {sub.vehicle_make}{" "}
+          {sub.vehicle_model}
+          {sub.featured && (
+            <span className="font-mono text-[10px] tracking-wide bg-bone text-ink px-1.5 py-0.5">
+              ★ FEATURED
+            </span>
+          )}
+          {wantsFeatured(sub) && !sub.featured && (
+            <span className="font-mono text-[10px] tracking-wide border border-bone text-bone px-1.5 py-0.5">
+              WANTS FEATURED · $25
+            </span>
+          )}
+        </p>
+        <p className="font-mono text-xs text-dim">
+          {sub.owner_name} · {sub.email}
+          {sub.phone ? ` · ${sub.phone}` : ""}
+          {sub.instagram ? ` · @${sub.instagram.replace("@", "")}` : ""}
+        </p>
+        {sub.license_plate && (
+          <p className="font-mono text-xs text-dim mt-1">
+            Plate: <span className="text-bone tracking-wider">{sub.license_plate}</span>
+          </p>
+        )}
+        {sub.vehicle_notes && (
+          <p className="mt-2 text-sm text-dim">
+            {sub.vehicle_notes}
+          </p>
+        )}
+        <p className="mt-2 font-mono text-[11px] text-dim">
+          Status: <span className="text-bone">{STATUS_LABEL[sub.status]}</span>
+          {sub.status === "accepted" && (
+            <>
+              {" · "}Pass:{" "}
+              <span className="text-bone">
+                {passNote[sub.id] ?? (sub.pass_registration_id ? (sub.featured ? "Red pass sent" : "Yellow pass sent") : "Not sent")}
+              </span>
+              {!passNote[sub.id] && !sub.pass_registration_id && (
+                <button onClick={() => syncPass(sub.id)} className="ml-2 underline hover:text-bone">
+                  Send pass
+                </button>
+              )}
+            </>
+          )}
+        </p>
+      </div>
+      <div className="flex md:flex-col gap-2 shrink-0 flex-wrap">
+        <button
+          onClick={() => updateStatus(sub.id, "accepted")}
+          disabled={sub.status === "accepted"}
+          className="font-mono text-xs px-3 py-2 border hairline hover:bg-bone hover:text-ink disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-dim"
+        >
+          Accept
+        </button>
+        <button
+          onClick={() => updateStatus(sub.id, "declined")}
+          disabled={sub.status === "declined"}
+          className="font-mono text-xs px-3 py-2 border hairline text-dim hover:text-bone disabled:opacity-40"
+        >
+          Decline
+        </button>
+        <button
+          onClick={() => toggleFeatured(sub)}
+          disabled={sub.status === "declined"}
+          aria-pressed={!!sub.featured}
+          title={sub.status === "declined" ? "Declined cars can't be featured" : undefined}
+          className={`font-mono text-xs px-3 py-2 border disabled:opacity-40 ${
+            sub.featured
+              ? "bg-bone text-ink border-bone"
+              : "hairline text-dim hover:text-bone"
+          }`}
+        >
+          {sub.featured ? "★ Featured" : "☆ Feature"}
+        </button>
+        <button
+          onClick={() => handleDelete(sub.id)}
+          className="font-mono text-xs px-3 py-2 border hairline text-dim hover:text-bone"
+        >
+          Delete
+        </button>
+      </div>
+    </div>
+    );
+  }
+
+  const eventsWithCounts = events.map((event) => {
+    const all = submissions.filter((s) => s.event_id === event.id);
+    // Keep newest first; featured cars stay where they are
+    const shown = all.filter(inView);
+    return { event, all, shown };
+  });
+
+  const eventTitle = (id: string) => events.find((e) => e.id === id)?.title ?? "Unknown event";
+  // Search every car. Spaces and dashes are ignored, so "ABC 123" finds ABC-123.
+  const squash = (t: string) => t.toLowerCase().split(" ").join("").split("-").join("");
+  const q = query.trim().toLowerCase();
+  const results = q
+    ? submissions.filter((s) => {
+        if (!inView(s)) return false;
+        const hay = [
+          s.owner_name,
+          s.email,
+          s.phone,
+          s.instagram,
+          s.vehicle_year,
+          s.vehicle_make,
+          s.vehicle_model,
+          s.license_plate,
+          eventTitle(s.event_id),
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        return hay.includes(q) || squash(hay).includes(squash(q));
+      })
+    : [];
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-3xl tracking-tightest">
+            Vehicle submissions
+          </h1>
+          <p className="text-dim mt-1 max-w-lg">
+            Submissions are grouped by event. Owners can ask for a featured
+            spot ($25). Accept or decline each car, then use ★ Feature on the
+            ones that qualify.
+          </p>
+        </div>
+        <div className="flex border hairline flex-wrap">
+          {([
+            ["all", "All cars"],
+            ["requested", "Want featured"],
+            ["featured", "★ Featured"],
+          ] as [View, string][]).map(([v, text]) => (
+            <button
+              key={v}
+              onClick={() => setView(v)}
+              aria-pressed={view === v}
+              className={`font-mono text-xs px-3 py-2 ${view === v ? "bg-bone text-ink" : "text-dim hover:text-bone"}`}
+            >
+              {text}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search all cars: plate, owner, make, model, email, Instagram"
+          aria-label="Search all cars"
+          className="w-full bg-transparent border hairline px-4 py-3 font-mono text-sm text-bone placeholder:text-dim focus:outline-none focus:border-bone"
+        />
+        {q && (
+          <p className="font-mono text-xs text-dim">
+            {results.length} car{results.length !== 1 ? "s" : ""} found across all events ·{" "}
+            <button onClick={() => setQuery("")} className="underline hover:text-bone">Clear search</button>
+          </p>
+        )}
+      </div>
+
+      {q ? (
+        <div className="flex flex-col gap-3">
+          {results.length === 0 ? (
+            <p className="border hairline p-6 font-mono text-xs text-dim">No cars match “{query}”.</p>
+          ) : (
+            results.map((sub) => renderCar(sub, eventTitle(sub.event_id)))
+          )}
+        </div>
+      ) : eventsWithCounts.length === 0 ? (
+        <p className="font-mono text-sm text-dim">
+          No events yet — add one on the Events tab first.
+        </p>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {eventsWithCounts.map(({ event, all, shown }) => {
+            const isOpen = openEventId === event.id;
+            const pendingCount = all.filter((s) => s.status === "pending").length;
+            const featuredCount = all.filter((s) => s.featured).length;
+            const requestCount = all.filter((s) => wantsFeatured(s) && !s.featured).length;
+            return (
+              <div key={event.id} className="border hairline">
+                <button
+                  onClick={() => setOpenEventId(isOpen ? null : event.id)}
+                  className="w-full flex items-center justify-between p-4 text-left"
+                >
+                  <div>
+                    <p>{event.title}</p>
+                    <p className="font-mono text-xs text-dim">
+                      {event.event_date} · {all.length} submission
+                      {all.length !== 1 ? "s" : ""}
+                      {pendingCount > 0 ? ` · ${pendingCount} pending` : ""}
+                      {featuredCount > 0 ? ` · ${featuredCount} featured` : ""}
+                      {requestCount > 0 ? ` · ${requestCount} want featured` : ""}
+                    </p>
+                  </div>
+                  <span className="font-mono text-xs text-dim">
+                    {isOpen ? "Hide" : "View"}
+                  </span>
+                </button>
+
+                {isOpen && (
+                  <div className="border-t hairline p-4 flex flex-col gap-3">
+                    {shown.length === 0 ? (
+                      <p className="font-mono text-xs text-dim">
+                        {view === "featured"
+                          ? "No featured cars for this event yet."
+                          : view === "requested"
+                          ? "No featured requests waiting for this event."
+                          : "No submissions for this event yet."}
+                      </p>
+                    ) : (
+                      shown.map((sub) => renderCar(sub))
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
