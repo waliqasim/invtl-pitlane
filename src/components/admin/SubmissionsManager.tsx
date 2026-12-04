@@ -16,12 +16,14 @@ type Sub = VehicleSubmission & {
 // Passes live on the tickets site, which also holds the VIP pass emails
 const PASS_API = "https://tickets.theinvtl.com/api/car-passes";
 
-type View = "all" | "wantShowcase" | "wantFeatured" | "acceptedShowcase" | "acceptedFeatured" | "vip";
+type View = "all" | "wantShowcase" | "wantFeatured" | "acceptedShowcase" | "acceptedFeatured" | "vip" | "guest";
+type Tier = "vip" | "guest" | "none";
 
 // Same colors as the passes on tickets.theinvtl.com
 const RED = "#E10600"; // Featured
 const YELLOW = "#FFE500"; // Main showcase
 const BLUE = "#007AFF"; // VIP (free hoodie, best parking)
+const GREEN = "#00C46A"; // Special guest
 
 const STATUS_LABEL: Record<string, string> = {
   pending: "Pending",
@@ -49,6 +51,8 @@ export default function SubmissionsManager({
   // Cars whose pass is VIP (blue). VIP lives on the pass, so ask the tickets site which ones.
   const [vip, setVip] = useState<Set<string>>(new Set());
   const [vipBusy, setVipBusy] = useState<string | null>(null);
+  // Cars whose pass is a green Special guest pass
+  const [guest, setGuest] = useState<Set<string>>(new Set());
   async function passApi(body: object) {
     const token = (await supabase.auth.getSession()).data.session?.access_token;
     const res = await fetch(PASS_API, {
@@ -62,7 +66,10 @@ export default function SubmissionsManager({
   }
   useEffect(() => {
     passApi({ listVip: true })
-      .then((j) => setVip(new Set<string>(j.vip ?? [])))
+      .then((j) => {
+        setVip(new Set<string>(j.vip ?? []));
+        setGuest(new Set<string>(j.guest ?? []));
+      })
       .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -116,19 +123,23 @@ export default function SubmissionsManager({
   }
 
   // Makes, recolors or cancels the owner's gate pass (shown on tickets.theinvtl.com)
-  async function syncPass(id: string, makeVip?: boolean) {
+  async function syncPass(id: string, tier?: Tier) {
     setPassNote((n) => ({ ...n, [id]: "Updating pass…" }));
     try {
-      const json = await passApi(typeof makeVip === "boolean" ? { submissionId: id, vip: makeVip } : { submissionId: id });
-      setVip((v) => {
-        const next = new Set(v);
-        if (json.pass?.type === "vip") next.add(id);
-        else next.delete(id);
-        return next;
-      });
+      const json = await passApi(tier ? { submissionId: id, tier } : { submissionId: id });
+      const mark = (set: (fn: (v: Set<string>) => Set<string>) => void, on: boolean) =>
+        set((v) => {
+          const next = new Set(v);
+          if (on) next.add(id);
+          else next.delete(id);
+          return next;
+        });
+      mark(setVip, json.pass?.type === "vip");
+      mark(setGuest, json.pass?.type === "guest");
       let note = "No pass";
       if (json.pass) {
-        const color = json.pass.type === "vip" ? "Blue VIP" : json.pass.type === "featured" ? "Red" : "Yellow";
+        const color =
+          json.pass.type === "vip" ? "Blue VIP" : json.pass.type === "guest" ? "Green special guest" : json.pass.type === "featured" ? "Red" : "Yellow";
         note = `${color} pass Nº ${String(json.pass.number).padStart(3, "0")}${json.emailed ? " · emailed" : ""}`;
       } else if (json.cancelled) {
         note = "Pass cancelled";
@@ -166,14 +177,19 @@ export default function SubmissionsManager({
     setSubmissions(submissions.filter((s) => s.id !== id));
   }
 
-  async function toggleVip(sub: Sub) {
-    const on = !vip.has(sub.id);
-    const msg = on
-      ? `Make ${sub.owner_name || "this car"} VIP? Their pass turns blue (free hoodie, best parking) and they get emailed the VIP pass.`
-      : `Remove VIP from ${sub.owner_name || "this car"}? Their pass goes back to ${sub.featured ? "red Featured" : "yellow Main showcase"} and they get emailed the new pass.`;
+  // VIP and Special guest are upgrades on an accepted car. A car can be one or the other, not both.
+  async function setTier(sub: Sub, want: "vip" | "guest") {
+    const name = sub.owner_name || "this car";
+    const has = want === "vip" ? vip.has(sub.id) : guest.has(sub.id);
+    const base = sub.featured ? "red Featured" : "yellow Main showcase";
+    const msg = has
+      ? `Remove ${want === "vip" ? "VIP" : "Special guest"} from ${name}? Their pass goes back to ${base} and they get emailed the new pass.`
+      : want === "vip"
+        ? `Make ${name} VIP? Their pass turns blue (free hoodie, best parking) and they get emailed the VIP pass.`
+        : `Make ${name} a Special guest? Their pass turns green and they get emailed the special guest pass.`;
     if (!confirm(msg)) return;
     setVipBusy(sub.id);
-    await syncPass(sub.id, on);
+    await syncPass(sub.id, has ? "none" : want);
     setVipBusy(null);
   }
 
@@ -193,6 +209,7 @@ export default function SubmissionsManager({
     acceptedShowcase: isAcceptedShowcase,
     acceptedFeatured: isAcceptedFeatured,
     vip: (s) => s.status === "accepted" && vip.has(s.id),
+    guest: (s) => s.status === "accepted" && guest.has(s.id),
   };
   const inView = (s: Sub) => VIEWS[view](s);
   // Filter counts follow the event that's open (or every event if none is)
@@ -202,8 +219,8 @@ export default function SubmissionsManager({
     return (
     <div
       key={sub.id}
-      className={`flex flex-col md:flex-row gap-4 border p-4 ${sub.featured || isAcceptedShowcase(sub) || vip.has(sub.id) ? "" : "hairline"}`}
-      style={vip.has(sub.id) ? { borderColor: BLUE } : sub.featured ? { borderColor: RED } : isAcceptedShowcase(sub) ? { borderColor: YELLOW } : undefined}
+      className={`flex flex-col md:flex-row gap-4 border p-4 ${sub.featured || isAcceptedShowcase(sub) || vip.has(sub.id) || guest.has(sub.id) ? "" : "hairline"}`}
+      style={guest.has(sub.id) ? { borderColor: GREEN } : vip.has(sub.id) ? { borderColor: BLUE } : sub.featured ? { borderColor: RED } : isAcceptedShowcase(sub) ? { borderColor: YELLOW } : undefined}
     >
       {sub.photo_url && (
         <div className="relative w-full md:w-32 h-32 shrink-0 bg-panel">
@@ -231,6 +248,11 @@ export default function SubmissionsManager({
           {vip.has(sub.id) && (
             <span className="font-mono text-[10px] tracking-wide px-1.5 py-0.5 text-white" style={{ background: BLUE }}>
               VIP
+            </span>
+          )}
+          {guest.has(sub.id) && (
+            <span className="font-mono text-[10px] tracking-wide px-1.5 py-0.5 text-black" style={{ background: GREEN }}>
+              SPECIAL GUEST
             </span>
           )}
           {isAcceptedShowcase(sub) && (
@@ -268,7 +290,7 @@ export default function SubmissionsManager({
             <>
               {" · "}Pass:{" "}
               <span className="text-bone">
-                {passNote[sub.id] ?? (sub.pass_registration_id ? (vip.has(sub.id) ? "Blue VIP pass sent" : sub.featured ? "Red pass sent" : "Yellow pass sent") : "Not sent")}
+                {passNote[sub.id] ?? (sub.pass_registration_id ? (vip.has(sub.id) ? "Blue VIP pass sent" : guest.has(sub.id) ? "Green special guest pass sent" : sub.featured ? "Red pass sent" : "Yellow pass sent") : "Not sent")}
               </span>
               {!passNote[sub.id] && !sub.pass_registration_id && (
                 <button onClick={() => syncPass(sub.id)} className="ml-2 underline hover:text-bone">
@@ -315,7 +337,7 @@ export default function SubmissionsManager({
           {sub.featured ? "★ Featured" : "☆ Featured"}
         </button>
         <button
-          onClick={() => toggleVip(sub)}
+          onClick={() => setTier(sub, "vip")}
           disabled={sub.status !== "accepted" || vipBusy === sub.id}
           aria-pressed={vip.has(sub.id)}
           title={sub.status !== "accepted" ? "Accept the car first, then make it VIP" : "Blue VIP pass: free hoodie and best parking. Emails the owner."}
@@ -323,6 +345,16 @@ export default function SubmissionsManager({
           style={vip.has(sub.id) ? { background: BLUE, borderColor: BLUE, color: "#fff" } : undefined}
         >
           {vipBusy === sub.id ? "Saving…" : vip.has(sub.id) ? "◆ VIP" : "◇ VIP"}
+        </button>
+        <button
+          onClick={() => setTier(sub, "guest")}
+          disabled={sub.status !== "accepted" || vipBusy === sub.id}
+          aria-pressed={guest.has(sub.id)}
+          title={sub.status !== "accepted" ? "Accept the car first, then make it a Special guest" : "Green special guest pass. Emails the owner."}
+          className={`font-mono text-xs px-3 py-2 border disabled:opacity-40 ${guest.has(sub.id) ? "" : "hairline text-dim hover:text-bone"}`}
+          style={guest.has(sub.id) ? { background: GREEN, borderColor: GREEN, color: "#000" } : undefined}
+        >
+          {vipBusy === sub.id ? "Saving…" : guest.has(sub.id) ? "● Special guest" : "○ Special guest"}
         </button>
         <button
           onClick={() => handleDelete(sub.id)}
@@ -377,7 +409,7 @@ export default function SubmissionsManager({
           <p className="text-dim mt-1 max-w-lg">
             Submissions are grouped by event. Pick Main showcase (yellow pass) or
             Featured (red pass, $25), then hit Accept to email the owner their pass. After accepting, VIP
-            turns the pass blue (free hoodie, best parking).
+            turns the pass blue (free hoodie, best parking) and Special guest turns it green.
           </p>
         </div>
         <div className="flex border hairline flex-wrap">
@@ -388,6 +420,7 @@ export default function SubmissionsManager({
             ["acceptedShowcase", "Accepted main showcase", YELLOW],
             ["acceptedFeatured", "Accepted featured", RED],
             ["vip", "VIP", BLUE],
+            ["guest", "Special guests", GREEN],
           ] as [View, string, string | null][]).map(([v, text, color]) => (
             <button
               key={v}
