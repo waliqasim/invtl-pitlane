@@ -1,11 +1,11 @@
-import { createClient } from "@/lib/supabase/server";
+import { pageDb } from "@/lib/staff";
 import GalleryManager from "@/components/admin/GalleryManager";
 import type { GalleryItem } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminGalleryPage() {
-  const supabase = createClient();
+  const supabase = await pageDb();
   const { data } = await supabase
     .from("gallery_items")
     .select("*")
