@@ -1,11 +1,11 @@
-import { createClient } from "@/lib/supabase/server";
+import { pageDb } from "@/lib/staff";
 import PagesManager from "@/components/admin/PagesManager";
 import type { Page } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminPagesPage() {
-  const supabase = createClient();
+  const supabase = await pageDb();
   const { data } = await supabase
     .from("pages")
     .select("*")
