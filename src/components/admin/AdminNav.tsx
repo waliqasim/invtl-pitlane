@@ -22,7 +22,8 @@ const ITEMS = [
   { href: "/pitlane/admins", label: "Admins" },
 ];
 
-export default function AdminNav() {
+// allowed: menu links a limited login may open. Null shows everything (admins).
+export default function AdminNav({ allowed = null }: { allowed?: string[] | null }) {
   const pathname = usePathname();
   const router = useRouter();
 
@@ -38,7 +39,7 @@ export default function AdminNav() {
       <p className="hidden md:block font-mono text-xs text-dim mb-4">
         PITLANE
       </p>
-      {ITEMS.map((item) => {
+      {ITEMS.filter((item) => !allowed || allowed.includes(item.href)).map((item) => {
         const active = pathname === item.href;
         // Careers runs on careers.theinvtl.com, so it opens in a new tab
         const external = item.href.startsWith("http");

@@ -1,19 +1,14 @@
 // Pitlane → Media. Lists photographer/videographer applications and saves approve/decline.
 // The tickets site's scheduled media-decisions job emails passes for approved/declined apps.
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { canUse, currentPitlaneUser } from "@/lib/staff";
 import { adminDb } from "@/lib/registrations/server";
 
 export const dynamic = "force-dynamic";
 
+// Admins, plus limited logins that have Media ticked on the Admins page
 async function isAdmin() {
-  const supabase = createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return false;
-  const { data } = await supabase.from("admins").select("id").eq("id", user.id).maybeSingle();
-  return !!data;
+  return canUse(await currentPitlaneUser(), "media");
 }
 
 const deny = () => NextResponse.json({ error: "Your Pitlane session has expired. Sign in again." }, { status: 401 });

@@ -29,21 +29,17 @@ export default function PitlaneLoginPage() {
       return;
     }
 
-    // Confirm this user is a registered admin, not just any authenticated user
-    const { data: adminRow } = await supabase
-      .from("admins")
-      .select("id")
-      .eq("id", data.user.id)
-      .maybeSingle();
+    // Full admins go to the dashboard. Limited logins go to the first section they're allowed.
+    const me = await fetch("/api/me", { cache: "no-store" }).then((r) => r.json()).catch(() => ({ access: false }));
 
-    if (!adminRow) {
+    if (!me.access) {
       await supabase.auth.signOut();
-      setError("This account does not have admin access.");
+      setError("This account does not have Pitlane access.");
       setLoading(false);
       return;
     }
 
-    router.push("/pitlane/dashboard");
+    router.push(me.home);
     router.refresh();
   }
 
