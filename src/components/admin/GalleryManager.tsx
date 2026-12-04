@@ -48,6 +48,28 @@ export default function GalleryManager({
     setSourceUrl("");
   }
 
+  // Add or change the Instagram post link on a photo that's already up
+  const [linkDraft, setLinkDraft] = useState<Record<string, string>>({});
+  const [linkNote, setLinkNote] = useState<Record<string, string>>({});
+  async function saveLink(item: GalleryItem) {
+    const raw = (linkDraft[item.id] ?? item.source_url ?? "").trim();
+    if (raw && !/^https?:\/\//i.test(raw)) {
+      setLinkNote((n) => ({ ...n, [item.id]: "Paste the full link, starting with https://" }));
+      return;
+    }
+    setLinkNote((n) => ({ ...n, [item.id]: "Saving…" }));
+    const { error: saveError } = await supabase
+      .from("gallery_items")
+      .update({ source_url: raw || null })
+      .eq("id", item.id);
+    if (saveError) {
+      setLinkNote((n) => ({ ...n, [item.id]: `Couldn't save: ${saveError.message}` }));
+      return;
+    }
+    setItems((list) => list.map((i) => (i.id === item.id ? { ...i, source_url: raw || null } : i)));
+    setLinkNote((n) => ({ ...n, [item.id]: raw ? "Link saved" : "Link removed" }));
+  }
+
   async function handleDelete(id: string) {
     if (!confirm("Remove this image?")) return;
     const { error: deleteError } = await supabase
@@ -121,8 +143,34 @@ export default function GalleryManager({
             <div className="relative w-16 h-16 shrink-0 bg-panel">
               <Image src={item.image_url} alt="" fill className="object-cover" unoptimized />
             </div>
-            <div className="flex-1 min-w-0">
+            <div className="flex-1 min-w-0 space-y-2">
               <p className="truncate">{item.caption || "Untitled"}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  value={linkDraft[item.id] ?? item.source_url ?? ""}
+                  onChange={(e) => setLinkDraft((d) => ({ ...d, [item.id]: e.target.value }))}
+                  onKeyDown={(e) => e.key === "Enter" && saveLink(item)}
+                  placeholder="Instagram post link"
+                  className="flex-1 min-w-[200px] bg-transparent border hairline px-2 py-1.5 font-mono text-xs"
+                />
+                <button
+                  onClick={() => saveLink(item)}
+                  className="font-mono text-xs text-dim hover:text-bone px-3 py-1.5 border hairline"
+                >
+                  Save link
+                </button>
+                {item.source_url && (
+                  <a
+                    href={item.source_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono text-xs text-dim hover:text-bone"
+                  >
+                    Open ↗
+                  </a>
+                )}
+              </div>
+              {linkNote[item.id] && <p className="font-mono text-[11px] text-dim">{linkNote[item.id]}</p>}
             </div>
             <button
               onClick={() => handleDelete(item.id)}
