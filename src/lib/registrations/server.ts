@@ -66,7 +66,17 @@ export async function currentAdmin() {
   if (isAllowedAdmin(user.email)) return user;
   // Anyone on the Pitlane Admins tab can use Tickets too
   const { data: row } = await adminDb().from('admins').select('id').eq('id', user.id).maybeSingle();
-  return row ? user : null;
+  if (row) return user;
+  // So can limited logins with Tickets ticked on the Admins page
+  const { data: setting } = await adminDb().from('site_settings').select('value').eq('key', 'pitlane_staff').maybeSingle();
+  try {
+    const staff = JSON.parse(String(setting?.value ?? '[]')) as { email?: string; sections?: string[] }[];
+    const me = staff.find((m) => m.email?.toLowerCase() === user.email!.toLowerCase());
+    if (me?.sections?.includes('tickets')) return user;
+  } catch {
+    /* no limited logins saved yet */
+  }
+  return null;
 }
 
 // Only these emails can use Pitlane here. Set PITLANE_ADMIN_EMAILS in Netlify as a comma-separated list.

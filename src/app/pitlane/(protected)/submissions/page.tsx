@@ -1,11 +1,11 @@
-import { createClient } from "@/lib/supabase/server";
+import { pageDb } from "@/lib/staff";
 import SubmissionsManager from "@/components/admin/SubmissionsManager";
 import type { VehicleSubmission, EventRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminSubmissionsPage() {
-  const supabase = createClient();
+  const supabase = await pageDb();
   const [{ data: submissions }, { data: events }] = await Promise.all([
     supabase
       .from("vehicle_submissions")

@@ -1,11 +1,11 @@
-import { createClient } from "@/lib/supabase/server";
+import { pageDb } from "@/lib/staff";
 import EventsManager from "@/components/admin/EventsManager";
 import type { EventRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminEventsPage() {
-  const supabase = createClient();
+  const supabase = await pageDb();
   const { data } = await supabase
     .from("events")
     .select("*")
