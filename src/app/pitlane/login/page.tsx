@@ -1,13 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
 export const dynamic = "force-dynamic";
 
 export default function PitlaneLoginPage() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -39,8 +37,8 @@ export default function PitlaneLoginPage() {
       return;
     }
 
-    router.push(me.home);
-    router.refresh();
+    // Full page load so the right database access is set up for this login
+    window.location.assign(me.home);
   }
 
   return (
