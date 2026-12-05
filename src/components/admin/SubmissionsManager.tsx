@@ -16,7 +16,7 @@ type Sub = VehicleSubmission & {
 // Passes live on the tickets site, which also holds the VIP pass emails
 const PASS_API = "https://tickets.theinvtl.com/api/car-passes";
 
-type View = "all" | "wantShowcase" | "wantFeatured" | "acceptedShowcase" | "acceptedFeatured" | "vip" | "guest";
+type View = "all" | "wantShowcase" | "wantFeatured" | "wantVip" | "acceptedShowcase" | "acceptedFeatured" | "vip" | "guest";
 type Tier = "vip" | "guest" | "none";
 
 // Same colors as the passes on tickets.theinvtl.com
@@ -53,6 +53,19 @@ export default function SubmissionsManager({
   const [vipBusy, setVipBusy] = useState<string | null>(null);
   // Cars whose pass is a green Special guest pass
   const [guest, setGuest] = useState<Set<string>>(new Set());
+  // Cars whose owner ticked the $100 VIP package on the form (saved by the tickets site in site_settings)
+  const [wantsVipIds, setWantsVipIds] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    supabase
+      .from("site_settings")
+      .select("value")
+      .eq("key", "wants_vip_submissions")
+      .maybeSingle()
+      .then(({ data }) =>
+        setWantsVipIds(new Set(String(data?.value ?? "").split(",").map((x: string) => x.trim()).filter(Boolean)))
+      );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   async function passApi(body: object) {
     const token = (await supabase.auth.getSession()).data.session?.access_token;
     const res = await fetch(PASS_API, {
@@ -208,6 +221,8 @@ export default function SubmissionsManager({
     wantFeatured: (s) => s.status === "pending" && wantsFeatured(s),
     acceptedShowcase: isAcceptedShowcase,
     acceptedFeatured: isAcceptedFeatured,
+    // Asked for VIP and not made VIP yet
+    wantVip: (s) => s.status !== "declined" && wantsVipIds.has(s.id) && !vip.has(s.id),
     vip: (s) => s.status === "accepted" && vip.has(s.id),
     guest: (s) => s.status === "accepted" && guest.has(s.id),
   };
@@ -248,6 +263,11 @@ export default function SubmissionsManager({
           {vip.has(sub.id) && (
             <span className="font-mono text-[10px] tracking-wide px-1.5 py-0.5 text-white" style={{ background: BLUE }}>
               VIP
+            </span>
+          )}
+          {wantsVipIds.has(sub.id) && !vip.has(sub.id) && sub.status !== "declined" && (
+            <span className="font-mono text-[10px] tracking-wide px-1.5 py-0.5 border" style={{ borderColor: BLUE, color: BLUE }}>
+              WANTS VIP · $100
             </span>
           )}
           {guest.has(sub.id) && (
@@ -417,6 +437,7 @@ export default function SubmissionsManager({
             ["all", "All cars", null],
             ["wantShowcase", "Pending main showcase", YELLOW],
             ["wantFeatured", "Pending featured", RED],
+            ["wantVip", "Wants VIP", BLUE],
             ["acceptedShowcase", "Accepted main showcase", YELLOW],
             ["acceptedFeatured", "Accepted featured", RED],
             ["vip", "VIP", BLUE],
