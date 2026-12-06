@@ -68,6 +68,8 @@ export default function MediaApplicationsManager() {
   const [statusFilter, setStatusFilter] = useState<"all" | Status>("pending");
   const [openId, setOpenId] = useState<string | null>(null);
   const [emailFor, setEmailFor] = useState<string | null>(null);
+  const [closed, setClosed] = useState<Set<string>>(new Set());
+  const [closing, setClosing] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -77,6 +79,7 @@ export default function MediaApplicationsManager() {
       if (!res.ok) throw new Error(json.error ?? `Load failed (${res.status})`);
       setApps(json.applications);
       setEvents(json.events);
+      setClosed(new Set(json.closed ?? []));
     } catch (e) {
       setToast({ ok: false, text: (e as Error).message });
     } finally {
@@ -105,6 +108,31 @@ export default function MediaApplicationsManager() {
     }
   }
 
+  // End (or reopen) media applications for a show, like Close submissions on the Submissions tab
+  async function toggleClosed(e: Ev) {
+    const isClosed = closed.has(e.id);
+    const msg = isClosed
+      ? `Open media applications again for ${e.title}?`
+      : `End media applications for ${e.title}? The media form will stop taking new applications for this show. Applications already in stay here.`;
+    if (!confirm(msg)) return;
+    setClosing(e.id);
+    try {
+      const res = await fetch("/api/media-applications", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ eventId: e.id, closed: !isClosed }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? `Save failed (${res.status})`);
+      setClosed(new Set(json.closed));
+      setToast({ ok: true, text: `Media applications ${isClosed ? "reopened" : "ended"} for ${e.title}.` });
+    } catch (err) {
+      setToast({ ok: false, text: (err as Error).message });
+    } finally {
+      setClosing(null);
+    }
+  }
+
   async function copy(text: string, what: string) {
     try {
       await navigator.clipboard.writeText(text);
@@ -128,6 +156,8 @@ export default function MediaApplicationsManager() {
     (a) => (eventFilter === "all" || a.event_id === eventFilter) && (statusFilter === "all" || a.status === statusFilter)
   );
   const eventsWithApps = events.filter((e) => apps.some((a) => a.event_id === e.id));
+  const todayIso = new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+  const upcoming = events.filter((e) => e.event_date >= todayIso).sort((a, b) => a.event_date.localeCompare(b.event_date));
 
   return (
     <div className="flex flex-col gap-6">
@@ -141,6 +171,27 @@ export default function MediaApplicationsManager() {
         <div role="status" className={`flex justify-between gap-3 border px-4 py-3 font-mono text-xs ${toast.ok ? "hairline" : "border-bone bg-bone text-ink"}`}>
           <span>{toast.ok ? "DONE — " : "ERROR — "}{toast.text}</span>
           <button onClick={() => setToast(null)} aria-label="Dismiss">×</button>
+        </div>
+      )}
+
+      {upcoming.length > 0 && (
+        <div className="flex flex-col gap-2">
+          {upcoming.map((e) => (
+            <div key={e.id} className="flex flex-wrap items-center justify-between gap-3 border hairline px-4 py-3">
+              <p className="font-mono text-xs text-dim">
+                {e.title} · media applications:{" "}
+                <span className="text-bone">{closed.has(e.id) ? "ENDED" : "OPEN"}</span>
+                {closed.has(e.id) ? " · the media form isn't taking new ones" : " · people can apply"}
+              </p>
+              <button
+                onClick={() => toggleClosed(e)}
+                disabled={closing === e.id}
+                className={`font-mono text-xs px-3 py-2 border disabled:opacity-50 ${closed.has(e.id) ? "bg-bone text-ink border-bone" : "hairline text-dim hover:text-bone"}`}
+              >
+                {closing === e.id ? "Saving…" : closed.has(e.id) ? "Reopen submissions" : "End submissions"}
+              </button>
+            </div>
+          ))}
         </div>
       )}
 
