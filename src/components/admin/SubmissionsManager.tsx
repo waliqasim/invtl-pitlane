@@ -15,8 +15,12 @@ type Sub = VehicleSubmission & {
 
 // Passes live on the tickets site, which also holds the VIP pass emails
 const PASS_API = "https://tickets.theinvtl.com/api/car-passes";
+// Featured / VIP payments taken on the tickets site (Square)
+const PAY_API = "https://tickets.theinvtl.com/api/car-payments";
+type Pay = { status: "unpaid" | "paid" | "refunded"; cents: number; featured: boolean; vip: boolean };
+const money = (c: number) => `$${(c / 100).toFixed(c % 100 ? 2 : 0)}`;
 
-type View = "all" | "wantShowcase" | "wantFeatured" | "wantVip" | "acceptedShowcase" | "acceptedFeatured" | "vip" | "guest";
+type View = "all" | "unpaid" | "wantShowcase" | "wantFeatured" | "wantVip" | "acceptedShowcase" | "acceptedFeatured" | "vip" | "guest";
 type Tier = "vip" | "guest" | "none";
 
 // Same colors as the passes on tickets.theinvtl.com
@@ -77,6 +81,42 @@ export default function SubmissionsManager({
     if (!res.ok) throw new Error(json.error || `Pass error (${res.status})`);
     return json;
   }
+  // Payment per car (only cars that picked Featured or VIP after online payment started have one)
+  const [pays, setPays] = useState<Record<string, Pay>>({});
+  const [payBusy, setPayBusy] = useState<string | null>(null);
+  async function payApi(body: object) {
+    const token = (await supabase.auth.getSession()).data.session?.access_token;
+    const res = await fetch(PAY_API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token ?? ""}` },
+      body: JSON.stringify(body),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json.error || `Payment error (${res.status})`);
+    return json;
+  }
+  useEffect(() => {
+    payApi({ list: true })
+      .then((j) => setPays(j.payments ?? {}))
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  async function refund(sub: Sub, ask = true) {
+    const p = pays[sub.id];
+    if (!p || p.status !== "paid") return;
+    if (ask && !confirm(`Refund ${money(p.cents)} to ${sub.owner_name || "this owner"}? Square sends it back to their card.`)) return;
+    setPayBusy(sub.id);
+    try {
+      await payApi({ refund: sub.id });
+      setPays((m) => ({ ...m, [sub.id]: { ...p, status: "refunded" } }));
+      setPassNote((n) => ({ ...n, [sub.id]: `Refunded ${money(p.cents)}.` }));
+    } catch (e) {
+      setPassNote((n) => ({ ...n, [sub.id]: `Refund failed: ${(e as Error).message}` }));
+    } finally {
+      setPayBusy(null);
+    }
+  }
+
   useEffect(() => {
     passApi({ listVip: true })
       .then((j) => {
@@ -166,11 +206,16 @@ export default function SubmissionsManager({
     }
   }
 
-  function updateStatus(id: string, status: string) {
+  async function updateStatus(id: string, status: string) {
     // A declined car can't stay featured
     const changes: Record<string, unknown> = { status };
     if (status === "declined") changes.featured = false;
-    return update(id, changes, "status");
+    await update(id, changes, "status");
+    // Declined after paying: offer the refund right away
+    const p = pays[id];
+    const sub = submissions.find((s) => s.id === id);
+    if (status === "declined" && p?.status === "paid" && sub && confirm(`${sub.owner_name || "They"} paid ${money(p.cents)}. Refund it now?`))
+      await refund(sub, false);
   }
 
   function toggleFeatured(sub: Sub) {
@@ -214,8 +259,11 @@ export default function SubmissionsManager({
   const wantsFeatured = (s: Sub) => s.requested_tier === "featured";
   const isAcceptedShowcase = (s: Sub) => s.status === "accepted" && !s.featured;
   const isAcceptedFeatured = (s: Sub) => s.status === "accepted" && !!s.featured;
-  const VIEWS: Record<View, (s: Sub) => boolean> = {
+  // Started checkout for Featured / VIP but never paid: kept out of the lists unless you open "Didn't pay"
+  const unpaid = (s: Sub) => pays[s.id]?.status === "unpaid";
+  const VIEWS_BASE: Record<View, (s: Sub) => boolean> = {
     all: () => true,
+    unpaid,
     // Pending = not reviewed yet, split by what the owner asked for. Once accepted they move to the Accepted filters.
     wantShowcase: (s) => s.status === "pending" && !wantsFeatured(s),
     wantFeatured: (s) => s.status === "pending" && wantsFeatured(s),
@@ -226,6 +274,9 @@ export default function SubmissionsManager({
     vip: (s) => s.status === "accepted" && vip.has(s.id),
     guest: (s) => s.status === "accepted" && guest.has(s.id),
   };
+  const VIEWS = Object.fromEntries(
+    Object.entries(VIEWS_BASE).map(([k, f]) => [k, k === "unpaid" ? f : (s: Sub) => !unpaid(s) && f(s)])
+  ) as Record<View, (s: Sub) => boolean>;
   const inView = (s: Sub) => VIEWS[view](s);
   // Filter counts follow the event that's open (or every event if none is)
   const countBase = openEventId ? submissions.filter((s) => s.event_id === openEventId) : submissions;
@@ -273,6 +324,14 @@ export default function SubmissionsManager({
           {guest.has(sub.id) && (
             <span className="font-mono text-[10px] tracking-wide px-1.5 py-0.5 text-black" style={{ background: GREEN }}>
               SPECIAL GUEST
+            </span>
+          )}
+          {pays[sub.id] && (
+            <span
+              className={`font-mono text-[10px] tracking-wide px-1.5 py-0.5 ${pays[sub.id].status === "paid" ? "bg-bone text-ink" : "border hairline text-dim"}`}
+              title="Paid on the tickets site through Square"
+            >
+              {pays[sub.id].status === "paid" ? `PAID ${money(pays[sub.id].cents)}` : pays[sub.id].status === "refunded" ? `REFUNDED ${money(pays[sub.id].cents)}` : "DIDN'T PAY"}
             </span>
           )}
           {isAcceptedShowcase(sub) && (
@@ -336,6 +395,15 @@ export default function SubmissionsManager({
         >
           Decline
         </button>
+        {pays[sub.id]?.status === "paid" && (
+          <button
+            onClick={() => refund(sub)}
+            disabled={payBusy === sub.id}
+            className="font-mono text-xs px-3 py-2 border hairline text-dim hover:text-bone disabled:opacity-40"
+          >
+            {payBusy === sub.id ? "Refunding…" : `Refund ${money(pays[sub.id].cents)}`}
+          </button>
+        )}
         <button
           onClick={() => setShowcase(sub)}
           disabled={sub.status === "declined"}
@@ -442,6 +510,7 @@ export default function SubmissionsManager({
             ["acceptedFeatured", "Accepted featured", RED],
             ["vip", "VIP", BLUE],
             ["guest", "Special guests", GREEN],
+            ["unpaid", "Didn't pay", null],
           ] as [View, string, string | null][]).map(([v, text, color]) => (
             <button
               key={v}
