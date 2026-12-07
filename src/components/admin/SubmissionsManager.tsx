@@ -306,7 +306,7 @@ export default function SubmissionsManager({
         <p className="flex flex-wrap items-center gap-2">
           {sub.vehicle_year} {sub.vehicle_make}{" "}
           {sub.vehicle_model}
-          {sub.featured && (
+          {sub.featured && sub.status !== "pending" && (
             <span className="font-mono text-[10px] tracking-wide px-1.5 py-0.5 text-white" style={{ background: RED }}>
               ★ FEATURED
             </span>
@@ -339,7 +339,7 @@ export default function SubmissionsManager({
               MAIN SHOWCASE
             </span>
           )}
-          {sub.status === "pending" && !sub.featured && (
+          {sub.status === "pending" && (
             <span
               className="font-mono text-[10px] tracking-wide border px-1.5 py-0.5"
               style={wantsFeatured(sub) ? { borderColor: RED, color: RED } : { borderColor: YELLOW, color: YELLOW }}
