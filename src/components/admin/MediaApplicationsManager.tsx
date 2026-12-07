@@ -2,7 +2,7 @@
 
 // Pitlane → Media. Review photographer/videographer applications, approve or decline,
 // and copy a ready-to-send approval email. Every action shows a visible result.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type Status = "pending" | "approved" | "declined";
 type App = {
@@ -70,6 +70,7 @@ export default function MediaApplicationsManager() {
   const [emailFor, setEmailFor] = useState<string | null>(null);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const [closing, setClosing] = useState<string | null>(null);
+  const pickedShow = useRef(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -80,6 +81,16 @@ export default function MediaApplicationsManager() {
       setApps(json.applications);
       setEvents(json.events);
       setClosed(new Set(json.closed ?? []));
+      // On first load, open on the next upcoming show that has applications instead of All shows
+      if (!pickedShow.current) {
+        pickedShow.current = true;
+        const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+        const list: App[] = json.applications ?? [];
+        const next = ((json.events ?? []) as Ev[])
+          .filter((e) => e.event_date >= today && list.some((a) => a.event_id === e.id))
+          .sort((a, b) => a.event_date.localeCompare(b.event_date))[0];
+        if (next) setEventFilter(next.id);
+      }
     } catch (e) {
       setToast({ ok: false, text: (e as Error).message });
     } finally {
