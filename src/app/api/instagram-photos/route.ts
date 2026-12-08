@@ -56,8 +56,8 @@ async function graph<T>(url: string): Promise<T> {
   return json as T;
 }
 
-// Walk a list of posts, newest first, until the post is found
-async function findIn(first: string, code: string, pages = 12): Promise<Media | null> {
+// Walk a list of posts, newest first, until the post is found. Asks only for links so each page is quick.
+async function findIn(first: string, code: string, pages = 15): Promise<Media | null> {
   let url: string | undefined = first;
   for (let i = 0; url && i < pages; i++) {
     const page: Page<Media> = await graph<Page<Media>>(url);
@@ -68,18 +68,24 @@ async function findIn(first: string, code: string, pages = 12): Promise<Media | 
   return null;
 }
 
-// A photographer's own copy of a collab post, which includes the whole carousel
+// A photographer's own copy of a collab post, which includes the whole carousel.
+// Pages through their posts by link only, then loads the full photos for the one page that has it.
 async function fromOwner(igId: string, token: string, username: string, code: string): Promise<Media | null> {
-  let after = "";
-  for (let i = 0; i < 6; i++) {
-    const media = `media.limit(50)${after ? `.after(${after})` : ""}{${FIELDS}}`;
+  const ask = async (fields: string, after: string) => {
+    const media = `media.limit(100)${after ? `.after(${after})` : ""}{${fields}}`;
     const url = `${GRAPH}/${igId}?fields=${encodeURIComponent(`business_discovery.username(${username}){${media}}`)}&access_token=${token}`;
     const json = await graph<{ business_discovery?: { media?: Page<Media> & { paging?: { cursors?: { after?: string } } } } }>(url).catch(
       () => null
     );
-    const list = json?.business_discovery?.media;
-    const hit = list?.data?.find((m) => matches(m, code));
-    if (hit) return hit;
+    return json?.business_discovery?.media;
+  };
+  let after = "";
+  for (let i = 0; i < 5; i++) {
+    const list = await ask("permalink", after);
+    if (list?.data?.some((m) => matches(m, code))) {
+      const full = await ask(FIELDS, after);
+      return full?.data?.find((m) => matches(m, code)) ?? null;
+    }
     after = list?.paging?.cursors?.after ?? "";
     if (!after || !list?.paging?.next) return null;
   }
@@ -110,20 +116,29 @@ export async function POST(req: Request) {
   if (!code) return bad("That doesn't look like an Instagram post link. It should look like instagram.com/p/…");
 
   try {
-    // 1) @theinvtl's own posts
-    let media = await findIn(`${GRAPH}/${igId}/media?fields=${encodeURIComponent(FIELDS)}&limit=50&access_token=${token}`, code);
+    // Look through @theinvtl's own posts and the collab posts it accepted at the same time
+    const light = encodeURIComponent("permalink,username");
+    const [own, collab] = await Promise.all([
+      findIn(`${GRAPH}/${igId}/media?fields=${light}&limit=100&access_token=${token}`, code),
+      findIn(`${GRAPH}/${igId}/collaborative_media?fields=${light}&limit=100&access_token=${token}`, code).catch(() => null),
+    ]);
 
-    // 2) Collab posts @theinvtl accepted. These come with the cover only, so get the
-    //    carousel from the photographer's account when Instagram allows it.
-    if (!media) {
-      const collab = await findIn(
-        `${GRAPH}/${igId}/collaborative_media?fields=${encodeURIComponent("permalink,media_type,media_url,thumbnail_url,username")}&limit=50&access_token=${token}`,
-        code
-      );
-      if (collab) {
-        const full = collab.username ? await fromOwner(igId, token, collab.username, code) : null;
-        media = full?.children?.data?.length ? full : collab;
-      }
+    let media: Media | null = null;
+    if (own) {
+      // An INVTL post: load its photos directly
+      media = await graph<Media>(`${GRAPH}/${own.id}?fields=${encodeURIComponent(FIELDS)}&access_token=${token}`);
+    } else if (collab) {
+      // A collab post. Instagram only gives the cover here, so get the carousel from the
+      // photographer's account when it allows it.
+      const full = collab.username ? await fromOwner(igId, token, collab.username, code) : null;
+      media =
+        full ??
+        (
+          await findIn(
+            `${GRAPH}/${igId}/collaborative_media?fields=${encodeURIComponent("permalink,media_type,media_url,thumbnail_url")}&limit=100&access_token=${token}`,
+            code
+          )
+        );
     }
 
     if (!media) {
