@@ -5,6 +5,7 @@ import Image from "next/image";
 import { createClient } from "@/lib/supabase/client";
 import { DragList } from "@/components/admin/DragList";
 import ImageUpload from "@/components/admin/ImageUpload";
+import InstagramPicker from "@/components/admin/InstagramPicker";
 import type { GalleryItem } from "@/lib/types";
 
 export default function GalleryManager({
@@ -70,6 +71,19 @@ export default function GalleryManager({
     setLinkNote((n) => ({ ...n, [item.id]: raw ? "Link saved" : "Link removed" }));
   }
 
+  // Swap a tile's photo for one from its Instagram post
+  const [pickerFor, setPickerFor] = useState<string | null>(null);
+  async function applyPostPhoto(item: GalleryItem, imageUrl: string) {
+    const { error: saveError } = await supabase.from("gallery_items").update({ image_url: imageUrl }).eq("id", item.id);
+    if (saveError) {
+      setLinkNote((n) => ({ ...n, [item.id]: `Couldn't change the photo: ${saveError.message}` }));
+      return;
+    }
+    setItems((list) => list.map((i) => (i.id === item.id ? { ...i, image_url: imageUrl } : i)));
+    setLinkNote((n) => ({ ...n, [item.id]: "Photo changed" }));
+    setPickerFor(null);
+  }
+
   async function handleDelete(id: string) {
     if (!confirm("Remove this image?")) return;
     const { error: deleteError } = await supabase
@@ -102,17 +116,21 @@ export default function GalleryManager({
 
       <div className="border hairline p-6 flex flex-col gap-4">
         <p className="font-mono text-xs text-dim">Add image</p>
+        <input
+          placeholder="Instagram post link (optional)"
+          value={sourceUrl}
+          onChange={(e) => setSourceUrl(e.target.value)}
+          className="bg-transparent border-b hairline py-2 focus:outline-none focus:border-bone"
+        />
+        {/* With a post link, pick the cover or any carousel photo. Or upload your own below. */}
+        {/instagram\.com\//i.test(sourceUrl) && (
+          <InstagramPicker url={sourceUrl} onPicked={setPendingUrl} />
+        )}
         <ImageUpload folder="gallery" currentUrl={pendingUrl} onUploaded={setPendingUrl} />
         <input
           placeholder="Caption (optional)"
           value={caption}
           onChange={(e) => setCaption(e.target.value)}
-          className="bg-transparent border-b hairline py-2 focus:outline-none focus:border-bone"
-        />
-        <input
-          placeholder="Instagram / source link (optional)"
-          value={sourceUrl}
-          onChange={(e) => setSourceUrl(e.target.value)}
           className="bg-transparent border-b hairline py-2 focus:outline-none focus:border-bone"
         />
         <button
@@ -159,6 +177,14 @@ export default function GalleryManager({
                 >
                   Save link
                 </button>
+                {item.source_url && /instagram\.com\//i.test(item.source_url) && (
+                  <button
+                    onClick={() => setPickerFor(pickerFor === item.id ? null : item.id)}
+                    className="font-mono text-xs text-dim hover:text-bone px-3 py-1.5 border hairline"
+                  >
+                    {pickerFor === item.id ? "Cancel" : "Pick photo from post"}
+                  </button>
+                )}
                 {item.source_url && (
                   <a
                     href={item.source_url}
@@ -171,6 +197,9 @@ export default function GalleryManager({
                 )}
               </div>
               {linkNote[item.id] && <p className="font-mono text-[11px] text-dim">{linkNote[item.id]}</p>}
+              {pickerFor === item.id && item.source_url && (
+                <InstagramPicker url={item.source_url} autoLoad label="Load photos again" onPicked={(u) => applyPostPhoto(item, u)} />
+              )}
             </div>
             <button
               onClick={() => handleDelete(item.id)}
