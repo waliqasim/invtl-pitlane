@@ -1,16 +1,17 @@
-// Pitlane → Gallery. Reads the photos from a public Instagram post so a gallery tile can use
-// the post's cover or any photo from its carousel.
-//   POST { url }   → { photos: [{ src, preview, width, height }] }  (first one is the cover)
+// Pitlane → Gallery. Reads the photos from an @theinvtl Instagram post (its own posts and
+// collab posts) through Instagram's official API, so a gallery tile can use the cover or
+// any photo from the carousel.
+//   POST { url }   → { photos: [{ src, preview, video }] }  (first one is the cover)
 //   PUT  { src }   → copies that photo into site-media/gallery and returns { url }
 //   GET  ?img=...  → shows an Instagram photo inside Pitlane (Instagram blocks showing them on other sites)
+// Needs INSTAGRAM_ACCESS_TOKEN (the INVTL Facebook Page's key) and INSTAGRAM_USER_ID in Netlify.
 import { NextResponse } from "next/server";
 import { canUse, currentPitlaneUser } from "@/lib/staff";
 import { adminDb } from "@/lib/registrations/server";
 
 export const dynamic = "force-dynamic";
 
-const UA =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const GRAPH = "https://graph.facebook.com/v27.0";
 
 const deny = () => NextResponse.json({ error: "Your Pitlane session has expired. Sign in again." }, { status: 401 });
 const bad = (error: string, status = 400) => NextResponse.json({ error }, { status });
@@ -34,70 +35,110 @@ function shortcode(url: string) {
   return m?.[1] ?? null;
 }
 
-type Node = {
-  display_url?: string;
-  is_video?: boolean;
-  dimensions?: { width: number; height: number };
-  display_resources?: { src: string; config_width: number; config_height: number }[];
-  edge_sidecar_to_children?: { edges: { node: Node }[] };
+type Media = {
+  id: string;
+  permalink?: string;
+  media_type?: string;
+  media_url?: string;
+  thumbnail_url?: string;
+  username?: string;
+  children?: { data: Media[] };
 };
+type Page<T> = { data?: T[]; paging?: { next?: string }; error?: { message: string } };
 
-function toPhoto(n: Node) {
-  const src = n.display_url ?? "";
-  // A smaller copy for the picker when Instagram gives one
-  const small = [...(n.display_resources ?? [])].sort((a, b) => a.config_width - b.config_width).find((r) => r.config_width >= 600);
-  return {
-    src,
-    preview: `/api/instagram-photos?img=${encodeURIComponent(small?.src ?? src)}`,
-    width: n.dimensions?.width ?? null,
-    height: n.dimensions?.height ?? null,
-    video: !!n.is_video,
-  };
+const FIELDS = "permalink,media_type,media_url,thumbnail_url,children{media_type,media_url,thumbnail_url}";
+const matches = (m: Media, code: string) => !!m.permalink && m.permalink.includes(`/${code}`);
+
+async function graph<T>(url: string): Promise<T> {
+  const res = await fetch(url, { cache: "no-store" });
+  const json = await res.json();
+  if (json?.error) throw new Error(json.error.message ?? "Instagram error");
+  return json as T;
+}
+
+// Walk a list of posts, newest first, until the post is found
+async function findIn(first: string, code: string, pages = 12): Promise<Media | null> {
+  let url: string | undefined = first;
+  for (let i = 0; url && i < pages; i++) {
+    const page: Page<Media> = await graph<Page<Media>>(url);
+    const hit = page.data?.find((m) => matches(m, code));
+    if (hit) return hit;
+    url = page.paging?.next;
+  }
+  return null;
+}
+
+// A photographer's own copy of a collab post, which includes the whole carousel
+async function fromOwner(igId: string, token: string, username: string, code: string): Promise<Media | null> {
+  let after = "";
+  for (let i = 0; i < 6; i++) {
+    const media = `media.limit(50)${after ? `.after(${after})` : ""}{${FIELDS}}`;
+    const url = `${GRAPH}/${igId}?fields=${encodeURIComponent(`business_discovery.username(${username}){${media}}`)}&access_token=${token}`;
+    const json = await graph<{ business_discovery?: { media?: Page<Media> & { paging?: { cursors?: { after?: string } } } } }>(url).catch(
+      () => null
+    );
+    const list = json?.business_discovery?.media;
+    const hit = list?.data?.find((m) => matches(m, code));
+    if (hit) return hit;
+    after = list?.paging?.cursors?.after ?? "";
+    if (!after || !list?.paging?.next) return null;
+  }
+  return null;
+}
+
+const imageOf = (m: Media) => (m.media_type === "VIDEO" ? m.thumbnail_url : m.media_url) ?? m.media_url ?? m.thumbnail_url ?? "";
+
+function toPhotos(m: Media) {
+  const kids = m.children?.data ?? [];
+  const list = (kids.length ? kids : [m]).map((k) => ({ src: imageOf(k), video: k.media_type === "VIDEO" }));
+  // The cover first (it's also the first carousel photo)
+  const cover = { src: imageOf(m), video: m.media_type === "VIDEO" };
+  const all = [cover, ...list].filter((p) => p.src && isInstagramImage(p.src));
+  return all
+    .filter((p, i) => all.findIndex((q) => q.src === p.src) === i)
+    .map((p) => ({ ...p, preview: `/api/instagram-photos?img=${encodeURIComponent(p.src)}` }));
 }
 
 export async function POST(req: Request) {
   if (!(await allowed())) return deny();
+  const token = process.env.INSTAGRAM_ACCESS_TOKEN;
+  const igId = process.env.INSTAGRAM_USER_ID;
+  if (!token || !igId) return bad("Instagram isn't connected yet. Add the Instagram key in Netlify.", 500);
+
   const { url } = (await req.json().catch(() => ({}))) as { url?: string };
   const code = shortcode(String(url ?? ""));
   if (!code) return bad("That doesn't look like an Instagram post link. It should look like instagram.com/p/…");
 
-  let html = "";
   try {
-    const res = await fetch(`https://www.instagram.com/p/${code}/embed/captioned/`, {
-      headers: { "User-Agent": UA, "Accept-Language": "en-US,en;q=0.9", Accept: "text/html" },
-      cache: "no-store",
-    });
-    html = await res.text();
-  } catch {
-    return bad("Couldn't reach Instagram. Try again in a minute, or upload the photo instead.", 502);
-  }
+    // 1) @theinvtl's own posts
+    let media = await findIn(`${GRAPH}/${igId}/media?fields=${encodeURIComponent(FIELDS)}&limit=50&access_token=${token}`, code);
 
-  const m = html.match(/"contextJSON":"((?:[^"\\]|\\.)*)"/);
-  let media: Node | undefined;
-  try {
-    if (m) media = JSON.parse(JSON.parse(`"${m[1]}"`))?.gql_data?.shortcode_media;
-  } catch {
-    media = undefined;
-  }
+    // 2) Collab posts @theinvtl accepted. These come with the cover only, so get the
+    //    carousel from the photographer's account when Instagram allows it.
+    if (!media) {
+      const collab = await findIn(
+        `${GRAPH}/${igId}/collaborative_media?fields=${encodeURIComponent("permalink,media_type,media_url,thumbnail_url,username")}&limit=50&access_token=${token}`,
+        code
+      );
+      if (collab) {
+        const full = collab.username ? await fromOwner(igId, token, collab.username, code) : null;
+        media = full?.children?.data?.length ? full : collab;
+      }
+    }
 
-  let photos: ReturnType<typeof toPhoto>[] = [];
-  if (media?.display_url) {
-    const kids = media.edge_sidecar_to_children?.edges?.map((e) => e.node) ?? [];
-    photos = [toPhoto(media), ...kids.map(toPhoto)];
-    // The cover is usually the first carousel photo too, so drop exact repeats
-    photos = photos.filter((p, i) => photos.findIndex((q) => q.src === p.src) === i);
-  } else {
-    // Fallback: the single image Instagram shows in the embed
-    const img = html.match(/class="EmbeddedMediaImage"[^>]*src="([^"]+)"/) ?? html.match(/src="([^"]+)"[^>]*class="EmbeddedMediaImage"/);
-    const src = img?.[1]?.replace(/&amp;/g, "&");
-    if (src) photos = [{ src, preview: `/api/instagram-photos?img=${encodeURIComponent(src)}`, width: null, height: null, video: false }];
+    if (!media) {
+      return bad("Couldn't find that post on @theinvtl. It has to be an INVTL post or a collab INVTL accepted.", 404);
+    }
+    const photos = toPhotos(media);
+    if (!photos.length) return bad("Instagram didn't share photos for this post. Upload the photo instead.", 404);
+    return NextResponse.json({ photos });
+  } catch (e) {
+    const msg = (e as Error).message;
+    if (/token|session|OAuth|expired/i.test(msg)) {
+      return bad("The Instagram key stopped working. It needs to be made again in Meta and saved in Netlify.", 500);
+    }
+    return bad(`Instagram said: ${msg}`, 502);
   }
-
-  photos = photos.filter((p) => isInstagramImage(p.src));
-  if (!photos.length) {
-    return bad("Instagram didn't share the photos for this post. Make sure the account is public, or upload the photo instead.", 404);
-  }
-  return NextResponse.json({ photos });
 }
 
 export async function PUT(req: Request) {
@@ -105,7 +146,7 @@ export async function PUT(req: Request) {
   const { src } = (await req.json().catch(() => ({}))) as { src?: string };
   if (!src || !isInstagramImage(src)) return bad("Pick one of the photos from the post.");
 
-  const res = await fetch(src, { headers: { "User-Agent": UA }, cache: "no-store" }).catch(() => null);
+  const res = await fetch(src, { cache: "no-store" }).catch(() => null);
   if (!res?.ok) return bad("That photo link expired. Click Get photos again and pick it once more.", 502);
   const type = res.headers.get("content-type") ?? "image/jpeg";
   if (!type.startsWith("image/")) return bad("That wasn't a photo. Pick another one.");
@@ -124,7 +165,7 @@ export async function GET(req: Request) {
   if (!(await allowed())) return new NextResponse(null, { status: 401 });
   const src = new URL(req.url).searchParams.get("img") ?? "";
   if (!isInstagramImage(src)) return new NextResponse(null, { status: 400 });
-  const res = await fetch(src, { headers: { "User-Agent": UA }, cache: "no-store" }).catch(() => null);
+  const res = await fetch(src, { cache: "no-store" }).catch(() => null);
   if (!res?.ok) return new NextResponse(null, { status: 502 });
   return new NextResponse(res.body, {
     headers: {
