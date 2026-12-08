@@ -57,9 +57,9 @@ async function graph<T>(url: string): Promise<T> {
 }
 
 // Walk a list of posts, newest first, until the post is found. Asks only for links so each page is quick.
-async function findIn(first: string, code: string, pages = 15): Promise<Media | null> {
+async function findIn(first: string, code: string, pages = 15, stop: () => boolean = () => false): Promise<Media | null> {
   let url: string | undefined = first;
-  for (let i = 0; url && i < pages; i++) {
+  for (let i = 0; url && i < pages && !stop(); i++) {
     const page: Page<Media> = await graph<Page<Media>>(url);
     const hit = page.data?.find((m) => matches(m, code));
     if (hit) return hit;
@@ -118,10 +118,33 @@ export async function POST(req: Request) {
   try {
     // Look through @theinvtl's own posts and the collab posts it accepted at the same time
     const light = encodeURIComponent("permalink,username");
-    const [own, collab] = await Promise.all([
-      findIn(`${GRAPH}/${igId}/media?fields=${light}&limit=100&access_token=${token}`, code),
-      findIn(`${GRAPH}/${igId}/collaborative_media?fields=${light}&limit=100&access_token=${token}`, code).catch(() => null),
-    ]);
+    // Both searches run at once; whichever finds the post first stops the other
+    let found = false;
+    const stop = () => found;
+    const search = (edge: string) =>
+      findIn(`${GRAPH}/${igId}/${edge}?fields=${light}&limit=100&access_token=${token}`, code, 15, stop)
+        .catch(() => null)
+        .then((hit) => {
+          if (hit) found = true;
+          return hit;
+        });
+    type Hit = { kind: "own" | "collab"; media: Media } | null;
+    const tag = (kind: "own" | "collab") => (m: Media | null): Hit => (m ? { kind, media: m } : null);
+    const ownSearch = search("media").then(tag("own"));
+    const collabSearch = search("collaborative_media").then(tag("collab"));
+    // First search to find it wins; if one comes back empty, wait for the other
+    const first: Hit = await new Promise<Hit>((resolve) => {
+      let left = 2;
+      const done = (h: Hit) => {
+        left--;
+        if (h) resolve(h);
+        else if (left === 0) resolve(null);
+      };
+      ownSearch.then(done);
+      collabSearch.then(done);
+    });
+    const own = first?.kind === "own" ? first.media : null;
+    const collab = first?.kind === "collab" ? first.media : null;
 
     let media: Media | null = null;
     if (own) {
