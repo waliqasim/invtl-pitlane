@@ -3,6 +3,9 @@
 // Pitlane → Media. Review photographer/videographer applications, approve or decline,
 // and copy a ready-to-send approval email. Every action shows a visible result.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createClient } from "@/lib/supabase/client";
+
+const RESEND_API = "https://tickets.theinvtl.com/api/media-resend";
 
 type Status = "pending" | "approved" | "declined";
 type App = {
@@ -68,6 +71,27 @@ export default function MediaApplicationsManager() {
   const [statusFilter, setStatusFilter] = useState<"all" | Status>("pending");
   const [openId, setOpenId] = useState<string | null>(null);
   const [emailFor, setEmailFor] = useState<string | null>(null);
+  const [resending, setResending] = useState<string | null>(null);
+
+  // Sends the approved applicant their pass email again from the tickets site
+  async function resendPass(a: App) {
+    setResending(a.id);
+    try {
+      const token = (await createClient().auth.getSession()).data.session?.access_token;
+      const res = await fetch(RESEND_API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token ?? ""}` },
+        body: JSON.stringify({ id: a.id }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? `Resend failed (${res.status})`);
+      setToast({ ok: true, text: `Pass email sent again to ${json.to}. Tell them to check spam too.` });
+    } catch (e) {
+      setToast({ ok: false, text: (e as Error).message });
+    } finally {
+      setResending(null);
+    }
+  }
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const [closing, setClosing] = useState<string | null>(null);
   const pickedShow = useRef(false);
@@ -282,6 +306,15 @@ export default function MediaApplicationsManager() {
                     )}
                     {a.status !== "pending" && (
                       <button onClick={() => setStatus(a, "pending")} className="border hairline px-4 py-2 font-mono text-xs tracking-wide text-dim hover:text-bone">MOVE TO PENDING</button>
+                    )}
+                    {a.status === "approved" && (
+                      <button
+                        onClick={() => resendPass(a)}
+                        disabled={resending === a.id}
+                        className="border hairline px-4 py-2 font-mono text-xs tracking-wide text-bone disabled:opacity-50"
+                      >
+                        {resending === a.id ? "SENDING..." : "RESEND PASS EMAIL"}
+                      </button>
                     )}
                     {a.status === "approved" && (
                       <button onClick={() => setEmailFor(emailFor === a.id ? null : a.id)} className="border hairline px-4 py-2 font-mono text-xs tracking-wide text-bone">
