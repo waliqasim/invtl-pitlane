@@ -121,9 +121,13 @@ export async function POST(req: Request) {
     // Both searches run at once; whichever finds the post first stops the other
     let found = false;
     const stop = () => found;
+    const problems: string[] = [];
     const search = (edge: string) =>
       findIn(`${GRAPH}/${igId}/${edge}?fields=${light}&limit=100&access_token=${token}`, code, 15, stop)
-        .catch(() => null)
+        .catch((e: Error) => {
+          problems.push(`${edge}: ${e.message}`);
+          return null;
+        })
         .then((hit) => {
           if (hit) found = true;
           return hit;
@@ -164,6 +168,13 @@ export async function POST(req: Request) {
         );
     }
 
+    if (!media && problems.length) {
+      const msg = problems.join(" | ");
+      if (/token|session|OAuth|expired|permission/i.test(msg)) {
+        return bad(`The Instagram key needs a refresh: open Meta's Graph API Explorer and click Generate Access Token. (${msg})`, 500);
+      }
+      return bad(`Instagram said: ${msg}`, 502);
+    }
     if (!media) {
       return bad("Couldn't find that post on @theinvtl. It has to be an INVTL post or a collab INVTL accepted.", 404);
     }
