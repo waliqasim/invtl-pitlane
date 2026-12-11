@@ -71,14 +71,19 @@ async function findIn(first: string, code: string, pages = 15, stop: () => boole
 // A photographer's own copy of a collab post, which includes the whole carousel.
 // Pages through their posts by link only, then loads the full photos for the one page that has it.
 async function fromOwner(igId: string, token: string, username: string, code: string): Promise<Media | null> {
-  const ask = async (fields: string, after: string) => {
-    const media = `media.limit(100)${after ? `.after(${after})` : ""}{${fields}}`;
+  const ask = async (fields: string, after: string, limit = 100) => {
+    const media = `media.limit(${limit})${after ? `.after(${after})` : ""}{${fields}}`;
     const url = `${GRAPH}/${igId}?fields=${encodeURIComponent(`business_discovery.username(${username}){${media}}`)}&access_token=${token}`;
     const json = await graph<{ business_discovery?: { media?: Page<Media> & { paging?: { cursors?: { after?: string } } } } }>(url).catch(
       () => null
     );
     return json?.business_discovery?.media;
   };
+  // Quick try first: collab posts are usually among the photographer's newest, so one call gets everything
+  const recent = await ask(FIELDS, "", 12);
+  const quick = recent?.data?.find((m) => matches(m, code));
+  if (quick) return quick;
+
   let after = "";
   for (let i = 0; i < 5; i++) {
     const list = await ask("permalink", after);
@@ -90,6 +95,28 @@ async function fromOwner(igId: string, token: string, username: string, code: st
     if (!after || !list?.paging?.next) return null;
   }
   return null;
+}
+
+// Posts already looked up are remembered for 12 hours, so opening one again is instant
+const CACHE_HOURS = 12;
+type Cached = { at: number; photos: { src: string; preview: string; video: boolean }[] };
+async function cacheGet(code: string): Promise<Cached["photos"] | null> {
+  try {
+    const { data } = await adminDb().storage.from("site-media").download(`ig-cache/${code}.json`);
+    if (!data) return null;
+    const c = JSON.parse(await data.text()) as Cached;
+    return Date.now() - c.at < CACHE_HOURS * 3600_000 && c.photos?.length ? c.photos : null;
+  } catch {
+    return null;
+  }
+}
+async function cacheSet(code: string, photos: Cached["photos"]) {
+  try {
+    const body = new Blob([JSON.stringify({ at: Date.now(), photos })], { type: "application/json" });
+    await adminDb().storage.from("site-media").upload(`ig-cache/${code}.json`, body, { upsert: true, contentType: "application/json" });
+  } catch {
+    // a missed save only means the next lookup takes the normal time
+  }
 }
 
 const imageOf = (m: Media) => (m.media_type === "VIDEO" ? m.thumbnail_url : m.media_url) ?? m.media_url ?? m.thumbnail_url ?? "";
@@ -114,6 +141,10 @@ export async function POST(req: Request) {
   const { url } = (await req.json().catch(() => ({}))) as { url?: string };
   const code = shortcode(String(url ?? ""));
   if (!code) return bad("That doesn't look like an Instagram post link. It should look like instagram.com/p/…");
+
+  const t0 = Date.now();
+  const cached = await cacheGet(code);
+  if (cached) return NextResponse.json({ photos: cached, cached: true, ms: Date.now() - t0 });
 
   try {
     // Look through @theinvtl's own posts and the collab posts it accepted at the same time
@@ -180,7 +211,8 @@ export async function POST(req: Request) {
     }
     const photos = toPhotos(media);
     if (!photos.length) return bad("Instagram didn't share photos for this post. Upload the photo instead.", 404);
-    return NextResponse.json({ photos });
+    await cacheSet(code, photos);
+    return NextResponse.json({ photos, ms: Date.now() - t0 });
   } catch (e) {
     const msg = (e as Error).message;
     if (/token|session|OAuth|expired/i.test(msg)) {
