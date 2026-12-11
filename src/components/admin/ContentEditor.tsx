@@ -5,6 +5,7 @@ import Image from "next/image";
 import { createClient } from "@/lib/supabase/client";
 import ImageUpload from "@/components/admin/ImageUpload";
 import HeroImagesManager from "@/components/admin/HeroImagesManager";
+import HeroVideoManager from "@/components/admin/HeroVideoManager";
 import DevicePreview from "@/components/admin/DevicePreview";
 import type { HeroImage } from "@/lib/types";
 
@@ -85,6 +86,7 @@ export default function ContentEditor({
               className="bg-transparent border-b hairline py-2 focus:outline-none focus:border-bone resize-none"
             />
           </label>
+          <HeroVideoManager initialSettings={initialSettings} />
           <div>
             <span className="font-mono text-xs text-dim block mb-2">
               Hero images
