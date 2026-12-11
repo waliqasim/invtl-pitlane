@@ -69,6 +69,7 @@ export default function MediaApplicationsManager() {
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [eventFilter, setEventFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState<"all" | Status>("pending");
+  const [search, setSearch] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const [emailFor, setEmailFor] = useState<string | null>(null);
   const [resending, setResending] = useState<string | null>(null);
@@ -187,8 +188,18 @@ export default function MediaApplicationsManager() {
       declined: inEvent.filter((a) => a.status === "declined").length,
     };
   }, [apps, eventFilter]);
+  // Searching looks at every status in the picked show, so approved and declined people turn up too
+  const sq = search.trim().toLowerCase();
+  const matches = (a: App) =>
+    [a.full_name, a.email, a.phone, a.instagram, a.outlet, a.license_plate, a.portfolio_url]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase()
+      .includes(sq.replace(/^@/, ""));
   const shown = apps.filter(
-    (a) => (eventFilter === "all" || a.event_id === eventFilter) && (statusFilter === "all" || a.status === statusFilter)
+    (a) =>
+      (eventFilter === "all" || a.event_id === eventFilter) &&
+      (sq ? matches(a) : statusFilter === "all" || a.status === statusFilter)
   );
   const eventsWithApps = events.filter((e) => apps.some((a) => a.event_id === e.id));
   const todayIso = new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
@@ -253,6 +264,22 @@ export default function MediaApplicationsManager() {
           ))}
         </div>
         <button onClick={load} className="border hairline px-3 py-2 font-mono text-xs text-dim hover:text-bone">REFRESH</button>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search media: name, email, Instagram, phone, outlet, plate"
+          aria-label="Search media applications"
+          className="w-full bg-transparent border hairline px-4 py-3 font-mono text-sm text-bone placeholder:text-dim focus:outline-none focus:border-bone"
+        />
+        {sq && (
+          <p className="font-mono text-xs text-dim">
+            {shown.length} found in {eventFilter === "all" ? "all shows" : evById.get(eventFilter)?.title ?? "this show"} (every status) ·{" "}
+            <button onClick={() => setSearch("")} className="underline hover:text-bone">Clear search</button>
+          </p>
+        )}
       </div>
 
       {loading && <p className="font-mono text-xs text-dim">Loading…</p>}

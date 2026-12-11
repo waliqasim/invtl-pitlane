@@ -48,6 +48,13 @@ export default function SubmissionsManager({
   );
   const [view, setView] = useState<View>("all");
   const [query, setQuery] = useState("");
+  // Search scope: the next upcoming show by default (or the newest past one), or "all"
+  const [searchEvent, setSearchEvent] = useState<string>(() => {
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+    const next = [...events].filter((e) => e.event_date >= today).sort((a, b) => a.event_date.localeCompare(b.event_date))[0];
+    const latest = [...events].sort((a, b) => b.event_date.localeCompare(a.event_date))[0];
+    return (next ?? latest)?.id ?? "all";
+  });
   const [passNote, setPassNote] = useState<Record<string, string>>({});
 
   const supabase = createClient();
@@ -469,6 +476,7 @@ export default function SubmissionsManager({
   const results = q
     ? submissions.filter((s) => {
         if (!inView(s)) return false;
+        if (searchEvent !== "all" && s.event_id !== searchEvent) return false;
         const hay = [
           s.owner_name,
           s.email,
@@ -528,16 +536,29 @@ export default function SubmissionsManager({
       </div>
 
       <div className="flex flex-col gap-2">
-        <input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search all cars: plate, owner, make, model, email, Instagram"
-          aria-label="Search all cars"
-          className="w-full bg-transparent border hairline px-4 py-3 font-mono text-sm text-bone placeholder:text-dim focus:outline-none focus:border-bone"
-        />
+        <div className="flex flex-col sm:flex-row gap-2">
+          <select
+            value={searchEvent}
+            onChange={(e) => setSearchEvent(e.target.value)}
+            aria-label="Which event to search"
+            className="bg-ink border hairline px-3 py-3 font-mono text-sm text-bone focus:outline-none focus:border-bone"
+          >
+            {events.map((e) => (
+              <option key={e.id} value={e.id}>{e.title}</option>
+            ))}
+            <option value="all">All events</option>
+          </select>
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search cars: plate, owner, make, model, email, Instagram"
+            aria-label="Search cars"
+            className="flex-1 bg-transparent border hairline px-4 py-3 font-mono text-sm text-bone placeholder:text-dim focus:outline-none focus:border-bone"
+          />
+        </div>
         {q && (
           <p className="font-mono text-xs text-dim">
-            {results.length} car{results.length !== 1 ? "s" : ""} found across all events ·{" "}
+            {results.length} car{results.length !== 1 ? "s" : ""} found {searchEvent === "all" ? "across all events" : `in ${eventTitle(searchEvent)}`} ·{" "}
             <button onClick={() => setQuery("")} className="underline hover:text-bone">Clear search</button>
           </p>
         )}
@@ -548,7 +569,7 @@ export default function SubmissionsManager({
           {results.length === 0 ? (
             <p className="border hairline p-6 font-mono text-xs text-dim">No cars match “{query}”.</p>
           ) : (
-            results.map((sub) => renderCar(sub, eventTitle(sub.event_id)))
+            results.map((sub) => renderCar(sub, searchEvent === "all" ? eventTitle(sub.event_id) : undefined))
           )}
         </div>
       ) : eventsWithCounts.length === 0 ? (
