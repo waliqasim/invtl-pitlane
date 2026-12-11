@@ -282,7 +282,8 @@ export default function SubmissionsManager({
     guest: (s) => s.status === "accepted" && guest.has(s.id),
   };
   const VIEWS = Object.fromEntries(
-    Object.entries(VIEWS_BASE).map(([k, f]) => [k, k === "unpaid" ? f : (s: Sub) => !unpaid(s) && f(s)])
+    // All cars shows every car (an unpaid one keeps its DIDN'T PAY tag). The other filters leave unpaid cars out.
+    Object.entries(VIEWS_BASE).map(([k, f]) => [k, k === "unpaid" || k === "all" ? f : (s: Sub) => !unpaid(s) && f(s)])
   ) as Record<View, (s: Sub) => boolean>;
   const inView = (s: Sub) => VIEWS[view](s);
   // Filter counts follow the event that's open (or every event if none is)
@@ -580,10 +581,13 @@ export default function SubmissionsManager({
         <div className="flex flex-col gap-3">
           {eventsWithCounts.map(({ event, all, shown }) => {
             const isOpen = openEventId === event.id;
-            const pendingCount = all.filter((s) => s.status === "pending").length;
-            const featuredCount = all.filter(isAcceptedFeatured).length;
-            const showcaseCount = all.filter(isAcceptedShowcase).length;
-            const requestCount = all.filter((s) => wantsFeatured(s) && s.status === "pending").length;
+            // Counts match the filter buttons: unpaid cars are counted on their own
+            const paidOk = all.filter((s) => !unpaid(s));
+            const unpaidCount = all.length - paidOk.length;
+            const pendingCount = paidOk.filter((s) => s.status === "pending").length;
+            const featuredCount = paidOk.filter(isAcceptedFeatured).length;
+            const showcaseCount = paidOk.filter(isAcceptedShowcase).length;
+            const requestCount = paidOk.filter((s) => wantsFeatured(s) && s.status === "pending").length;
             return (
               <div key={event.id} className="border hairline">
                 <button
@@ -599,6 +603,7 @@ export default function SubmissionsManager({
                       {showcaseCount > 0 ? ` · ${showcaseCount} main showcase` : ""}
                       {featuredCount > 0 ? ` · ${featuredCount} featured` : ""}
                       {requestCount > 0 ? ` · ${requestCount} pending want featured` : ""}
+                      {unpaidCount > 0 ? ` · ${unpaidCount} didn't pay` : ""}
                       {closed.has(event.id) ? " · CLOSED" : ""}
                     </p>
                   </div>
