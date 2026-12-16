@@ -144,6 +144,27 @@ export default function RegistrationsManager() {
     }
   }
 
+  async function setGuest(g: Guest, on: boolean) {
+    try {
+      const res = await fetch('/api/pitlane/pass-type', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: g.id, type: on ? 'guest' : 'spectator' }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? `Couldn't change the pass (${res.status})`);
+      setToast({
+        ok: true,
+        text: on
+          ? `${g.first_name} ${g.last_name} is now a Special guest. Their pass is green${json.emailed ? ' and we emailed it to them' : ''}.`
+          : `${g.first_name} ${g.last_name} is back to a spectator pass.`,
+      });
+      load(eventId, true);
+    } catch (e) {
+      setToast({ ok: false, text: (e as Error).message });
+    }
+  }
+
   async function reminders() {
     if (!eventId) return;
     setToast({ ok: true, text: 'Sending reminders…' });
@@ -318,6 +339,16 @@ export default function RegistrationsManager() {
                               className="ml-2 border border-neutral-700 px-2.5 py-1.5 font-mono text-[10.5px] tracking-[0.12em] text-neutral-300 hover:border-white"
                             >
                               {g.pass_type === 'vip' ? 'REMOVE VIP' : 'MAKE VIP'}
+                            </button>
+                          )}
+                          {g.status !== 'cancelled' && (
+                            <button
+                              onClick={() => setGuest(g, g.pass_type !== 'guest')}
+                              className="ml-2 border px-2.5 py-1.5 font-mono text-[10.5px] tracking-[0.12em] hover:border-white"
+                              style={g.pass_type === 'guest' ? { background: '#00C46A', borderColor: '#00C46A', color: '#000' } : { borderColor: '#404040', color: '#d4d4d4' }}
+                              title="Green Special guest pass. Emails them the new pass."
+                            >
+                              {g.pass_type === 'guest' ? 'REMOVE GUEST' : 'SPECIAL GUEST'}
                             </button>
                           )}
                         </td>
